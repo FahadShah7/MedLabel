@@ -197,7 +197,8 @@ Each PubMedQA question comes with the abstract that answers it, so retrieval qua
 | `/answer` | POST | Generative Gemini: label, confidence and a one-sentence rationale, plus the passages used. Optional `model` and `temperature` (0 to 2) |
 | `/explain` | POST | Top supporting PubMed passages, by BM25, semantic or hybrid search |
 | `/health` | GET | Service status, model version, corpus size, whether Gemini and the semantic index are available |
-| `/stats` | GET | Request count, error count, average latency, per-endpoint latency, predicted label counts |
+| `/stats` | GET | Request count, error count, average latency, per-endpoint latency, predicted label counts, drift status, LLM-judge answer quality |
+| `/drift` | GET | Input drift of recent questions against the training questions, with a status of `ok`, `warning` or `drift` |
 | `/metrics` | GET | Request count and average latency (kept from Milestone 1) |
 
 All `POST` endpoints take a `question` (5 to 1,000 characters) and an optional `context`. When no context is sent, the service retrieves passages and uses them; `context_source` says whether the context was `provided` or `retrieved`. Two optional fields control retrieval: `retrieval` (`bm25` by default, `semantic` or `hybrid`) and `k` (passages, 1 to 10, default 3). Invalid input returns HTTP 422.
@@ -228,6 +229,8 @@ curl -X POST $URL/decide -H "Content-Type: application/json" \
   -d '{"question": "Do statins prevent heart attacks?", "retrieval": "semantic"}'
 
 curl $URL/stats
+
+curl $URL/drift
 ```
 
 ## Monitoring
@@ -237,7 +240,19 @@ curl $URL/stats
 - Every response carries an `X-Response-Time-Ms` header.
 - The Docker `HEALTHCHECK` and Render's health check both call `/health`.
 
-Counters are in memory and reset when the service restarts.
+**Input drift (`GET /drift`).** `src/monitoring.py` compares the last 500 questions with the 800 training questions on three signals, once at least 30 questions have arrived:
+
+| Check | How | Warning / drift at |
+|---|---|---|
+| Question length | Population stability index (PSI) over the training length quintiles | 0.1 / 0.25 |
+| Out-of-vocabulary rate | Share of question words the TF-IDF model has never seen, against the training rate (0.11) | +0.075 / +0.15 |
+| Predicted label mix | PSI of the TF-IDF model's recent `/predict` labels against its labels on the training data | 0.1 / 0.25 |
+
+The status is the worst of the three. When it turns to `drift`, the service logs a `drift_alert` JSON line, visible in the Render Logs tab. Tested on 60 held-out PubMedQA questions, all three checks are `ok` (out-of-vocabulary rate 0.14, label PSI 0.001). On 60 off-topic questions (laptops, stocks, routers) all three report `drift` (out-of-vocabulary rate 0.50, label PSI 0.40), which is the signal that the model is being used outside the data it was trained on.
+
+**Answer quality (LLM-as-a-judge in production).** A random 20% of `/answer` responses (`JUDGE_SAMPLE_RATE`) are graded after the response is sent, by Gemini Decision 1 using the same faithfulness rubric as the offline evaluation. `/stats` shows the number judged and the mean faithfulness under `answer_quality`; below 0.6 over at least 5 graded answers it sets `alert: true` and logs a `quality_alert` line. Offline, faithful answers score 0.86–0.89.
+
+Counters and monitoring windows are in memory and reset when the service restarts.
 
 ## CI/CD and deployment
 
@@ -247,7 +262,7 @@ Counters are in memory and reset when the service restarts.
 2. **test**: `pytest -v` (Gemini calls use a fake client, so CI needs no API key)
 3. **build**: builds the Docker image, starts it, waits for Docker to report `healthy`, smoke-tests `/health`, `/predict` and `/stats`, then pushes the image to `ghcr.io/fahadshah7/medlabel` tagged with the commit SHA, `latest`, or the release tag.
 
-Deployment is on [Render](https://render.com) using `render.yaml`: a Docker web service on the free plan that auto-deploys `main` and uses `/health` as its health check. `GEMINI_API_KEY` is set as a secret in the Render dashboard. See [RUNBOOK.md](RUNBOOK.md) for redeploying and rolling back to a previous image tag or model version.
+Deployment is on [Render](https://render.com): a Docker web service on the free plan, built from the `Dockerfile` on `main`, with `/health` as its health check (`render.yaml` describes the same service as a Blueprint). Because the service was created from the public repository URL, Render does not get push notifications, so each merge to `main` is deployed with **Manual Deploy > Deploy latest commit** or the service's deploy hook. `GEMINI_API_KEY` is set as a secret in the Render dashboard. See [RUNBOOK.md](RUNBOOK.md) for redeploying and rolling back to a previous image tag or model version.
 
 ### Configuration
 
@@ -255,7 +270,9 @@ Deployment is on [Render](https://render.com) using `render.yaml`: a Docker web 
 |---|---|---|
 | `MODEL_PATH` | `models/medlabel_v2.joblib` | Model file loaded at startup (`models/medlabel_v1.joblib` is kept for rollback) |
 | `DATA_DIR` | `data` | Folder with the abstracts used for retrieval |
-| `GEMINI_API_KEY` | not set | Enables `/decide` and `/answer` |
+| `GEMINI_API_KEY` | not set | Enables `/decide`, `/answer` and semantic or hybrid search |
+| `JUDGE_SAMPLE_RATE` | `0.2` | Share of `/answer` responses graded by the LLM judge (0 turns it off) |
+| `EMBEDDINGS_PATH` | `models/corpus_embeddings.npz` | Abstract embeddings for semantic search |
 | `MLFLOW_TRACKING_URI` | `sqlite:///mlflow.db` | Where training and evaluation runs are logged |
 | `PORT` | `8000` | Port the container listens on |
 
