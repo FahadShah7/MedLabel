@@ -272,6 +272,7 @@ Deployment is on [Render](https://render.com): a Docker web service on the free 
 | `DATA_DIR` | `data` | Folder with the abstracts used for retrieval |
 | `GEMINI_API_KEY` | not set | Enables `/decide`, `/answer` and semantic or hybrid search |
 | `JUDGE_SAMPLE_RATE` | `0.2` | Share of `/answer` responses graded by the LLM judge (0 turns it off) |
+| `CONFIDENCE_THRESHOLD` | `0.55` | `/predict` and `/decide` set `needs_review=true` below this confidence |
 | `EMBEDDINGS_PATH` | `models/corpus_embeddings.npz` | Abstract embeddings for semantic search |
 | `MLFLOW_TRACKING_URI` | `sqlite:///mlflow.db` | Where training and evaluation runs are logged |
 | `PORT` | `8000` | Port the container listens on |
@@ -282,16 +283,17 @@ Deployment is on [Render](https://render.com): a Docker web service on the free 
 
 - **What:** a systematic comparison of three ways to answer the same yes/no/maybe question: TF-IDF with logistic regression, Gemini Decision 1 (a scoring model with calibrated probabilities), and generative Gemini (label plus a written rationale). Every variation is an MLflow run.
 - **Why it suits this project:** the task is a closed three-way decision, which is exactly what Gemini Decision 1 is built for, while generative models add an explanation that a clinician-facing tool would need. The course asks LLM projects to test prompts, models, parameters and temperature; our sweeps cover all four, plus the effect of the evidence itself (no abstract vs retrieved vs gold).
-- **What is built and compared:** 11 classical training runs with model registry, 38 LLM inference runs, and BM25 vs semantic vs hybrid retrieval (recall@k and MRR). The LLM runs compare accuracy (macro-F1), calibration error, label stability across repeats, latency, token cost and rationale faithfulness judged by an LLM.
-- **How it is demonstrated:** the MLflow UI (run comparison charts, per-run confusion matrices, prediction tables, traces), and the live `/predict`, `/decide` and `/answer` endpoints answering the same question side by side.
-- **Next steps for the final presentation:** run the sweeps on the full 200-question test set, add a confidence threshold that routes low-confidence answers to "needs human review", and use the faithfulness judge to choose the prompt used by `/answer`.
+- **What is built and compared:** 11 classical training runs with model registry, 38+ LLM inference runs (including a `fewshot` prompt variant), BM25 vs semantic vs hybrid retrieval (recall@k and MRR), input drift monitoring, and sampled LLM-as-a-judge quality monitoring in production. The LLM runs compare accuracy (macro-F1), calibration error, label stability across repeats, latency, token cost and rationale faithfulness judged by an LLM.
+- **How it is demonstrated:** the MLflow UI (run comparison charts, per-run confusion matrices, prediction tables, traces); live `/predict`, `/decide` and `/answer` answering the same question side by side; `/drift` and `/stats` for production monitoring; and `needs_review` when confidence falls below 0.55.
+- **Completed beyond the Milestone 2 baseline:** few-shot prompting, confidence-based human-review routing, semantic/hybrid retrieval, drift detection (PSI and out-of-vocabulary rate), and background faithfulness judging of `/answer` rationales. Full 200-question sweeps can be re-run with `python -m src.evaluate_llm --limit 200 --experiment medlabel-llm-eval-full`.
 
 ## Tests
 
-`make test` (or `pytest -v`) runs 31 tests:
+`make test` (or `pytest -v`) runs 46+ tests:
 - **Data** (`tests/test_prepare_data.py`): validation rules, duplicate `pubid`s, stratified and reproducible split, profiling.
-- **API** (`tests/test_api.py`): model loading, `/predict`, `/explain`, input validation (422), `/health`, `/metrics` and `/stats` counting requests and errors.
-- **Gemini** (`tests/test_gemini.py`): `/decide` and `/answer` with a fake Gemini client, temperature and model validation, invalid model output (502), missing key (503), prompt variants and the judge; semantic and hybrid search with fake embeddings, including rank fusion, excluding a question's own abstract, and 503 without a key or index.
+- **API** (`tests/test_api.py`): model loading, `/predict`, `/explain`, input validation (422), `/health`, `/metrics` and `/stats` counting requests and errors, root redirect, `needs_review`.
+- **Gemini** (`tests/test_gemini.py`): `/decide` and `/answer` with a fake Gemini client, temperature and model validation, invalid model output (502), missing key (503), prompt variants including few-shot, and the judge; semantic and hybrid search with fake embeddings, including rank fusion, excluding a question's own abstract, and 503 without a key or index.
+- **Monitoring** (`tests/test_monitoring.py`): PSI drift signals, out-of-vocabulary rise, `/drift` and quality fields on `/stats`.
 
 ## Project structure
 
@@ -302,7 +304,9 @@ Deployment is on [Render](https://render.com): a Docker web service on the free 
 - `src/retrieval.py`: BM25, semantic and hybrid search
 - `src/build_index.py`: embeds the abstracts into `models/corpus_embeddings.npz`
 - `src/app.py`: FastAPI service
+- `src/monitoring.py`: input drift and answer-quality monitors
 - `tests/`: pytest suite
+- `docs/MLOps_Final.pptx`: final presentation deck
 - `models/`: versioned model artifacts (`v1`, `v2`) and their metrics
 - `data/sample.csv`: small committed sample of the dataset
 - `Dockerfile`, `.github/workflows/ci.yml`, `render.yaml`, `RUNBOOK.md`: container, CI, deployment and operations

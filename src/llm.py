@@ -55,6 +55,7 @@ PROMPTS = {
 }
 
 PROMPTS["fewshot"] = {**PROMPTS["criteria"], "examples": True}
+PROMPT_IDS = tuple(PROMPTS)  # used by the API and by evaluation sweeps
 
 # One worked example per label, all from the training split, so no test answer leaks in.
 FEWSHOT_EXAMPLES = [

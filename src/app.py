@@ -22,6 +22,8 @@ DATA_DIR = Path(os.getenv("DATA_DIR", "data"))
 EMBEDDINGS_PATH = Path(os.getenv("EMBEDDINGS_PATH", str(INDEX_PATH)))
 # Share of /answer responses graded by the LLM judge in the background (each costs one call)
 JUDGE_SAMPLE_RATE = float(os.getenv("JUDGE_SAMPLE_RATE", "0.2"))
+# Predictions below this confidence are flagged for human review
+CONFIDENCE_THRESHOLD = float(os.getenv("CONFIDENCE_THRESHOLD", "0.55"))
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger("medlabel")
@@ -159,6 +161,7 @@ class PredictRequest(QuestionRequest):
 class AnswerRequest(PredictRequest):
     model: Literal[llm.GENERATIVE_MODELS] = llm.DEFAULT_GENERATIVE_MODEL
     temperature: float = Field(default=0.0, ge=0.0, le=2.0)
+    prompt: Literal["plain", "criteria", "expert", "fewshot"] = "criteria"
 
 
 class PredictResponse(BaseModel):
@@ -166,6 +169,10 @@ class PredictResponse(BaseModel):
     confidence: float
     context_source: str
     probabilities: dict[str, float] = Field(default_factory=dict)
+    needs_review: bool = Field(
+        default=False,
+        description=f"True when confidence is below {CONFIDENCE_THRESHOLD}",
+    )
 
 
 class DecideResponse(PredictResponse):
@@ -272,13 +279,15 @@ def predict(req: PredictRequest):
     best = int(probs.argmax())
     classes = [str(c) for c in model.classes_]
     prob_dict = {cls_name: round(float(prob), 4) for cls_name, prob in zip(classes, probs)}
+    confidence = round(float(probs[best]), 4)
     count_label(classes[best])
     observe(req.question, predicted_label=classes[best])
     return PredictResponse(
         label=classes[best],
-        confidence=round(float(probs[best]), 4),
+        confidence=confidence,
         context_source=source,
         probabilities=prob_dict,
+        needs_review=confidence < CONFIDENCE_THRESHOLD,
     )
 
 
@@ -292,14 +301,16 @@ def decide(req: PredictRequest):
     except Exception as exc:
         logger.warning("Gemini Decision call failed: %s", exc)
         raise HTTPException(status_code=502, detail="Gemini Decision request failed") from exc
+    confidence = round(out["confidence"], 4)
     count_label(out["label"])
     observe(req.question)
     return DecideResponse(
         label=out["label"],
-        confidence=round(out["confidence"], 4),
+        confidence=confidence,
         context_source=source,
         probabilities={k: round(v, 4) for k, v in out["probabilities"].items()},
         model=llm.DECISION_MODEL,
+        needs_review=confidence < CONFIDENCE_THRESHOLD,
     )
 
 
@@ -310,7 +321,12 @@ def answer(req: AnswerRequest, background_tasks: BackgroundTasks):
     context, source, passages = resolve_context(req)
     try:
         out = llm.generate(
-            client, req.question, context, model=req.model, temperature=req.temperature
+            client,
+            req.question,
+            context,
+            model=req.model,
+            prompt_id=req.prompt,
+            temperature=req.temperature,
         )
     except Exception as exc:
         logger.warning("Gemini generation failed: %s", exc)
