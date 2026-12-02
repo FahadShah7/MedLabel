@@ -57,8 +57,8 @@ SLIDES = [
             "Compared TF-IDF, Gemini Decision 1, generative Gemini.",
             "Swept prompts (incl. fewshot), models, temperature, top_p,",
             "context and retrieval methods.",
-            "Best: Decision 1 + plain prompt - F1 0.613, ECE 0.043.",
-            "Judge faithfulness about 0.86-0.88 with an abstract.",
+            "On 200 test Qs: generative F1 0.694; Decision 1 plain 0.681.",
+            "Decision 1 stays best calibrated (ECE 0.029). Judge ~0.87.",
         ],
     ),
     (

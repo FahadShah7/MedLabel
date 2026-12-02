@@ -156,6 +156,17 @@ Baseline: `gemini-3.5-flash-lite`, prompt `criteria`, temperature 0, top_p 0.95,
   Even at temperature 0 the model changed its label on 6% of questions between repeats, and even at 2.0 it stayed consistent on 98%: a three-way answer with a strict JSON schema leaves little room for sampling to matter. At temperature 1.0, `top_p` 0.3 scored 0.580 against 0.603 for 0.95.
 - Latency figures include waits caused by free-tier rate limits, so they are not comparable between runs. With only 5 "maybe" questions, differences of a few points are not significant.
 
+**Full test set (200 questions)** in MLflow experiment `medlabel-llm-eval-full`:
+
+| Run | Macro-F1 | Accuracy | Calibration error |
+|---|---|---|---|
+| Generative `gemini-3.5-flash-lite`, `criteria` | **0.694** | 0.805 | 0.135 |
+| Gemini Decision 1, `plain` prompt | 0.681 | **0.810** | **0.029** |
+| Gemini Decision 1, `criteria` prompt | 0.672 | 0.755 | 0.064 |
+| TF-IDF + logistic regression | 0.403 | 0.515 | 0.087 |
+
+On the full test set the generative model edges Decision 1 on macro-F1, but Decision 1 remains far better calibrated. Both still beat TF-IDF by a wide margin. Judge faithfulness stays about 0.87.
+
 ## Retrieval: BM25, semantic and hybrid (MLflow experiment `medlabel-retrieval`)
 
 `src/retrieval.py` finds supporting abstracts in three ways:
@@ -285,7 +296,7 @@ Deployment is on [Render](https://render.com): a Docker web service on the free 
 - **Why it suits this project:** the task is a closed three-way decision, which is exactly what Gemini Decision 1 is built for, while generative models add an explanation that a clinician-facing tool would need. The course asks LLM projects to test prompts, models, parameters and temperature; our sweeps cover all four, plus the effect of the evidence itself (no abstract vs retrieved vs gold).
 - **What is built and compared:** 11 classical training runs with model registry, 38+ LLM inference runs (including a `fewshot` prompt variant), BM25 vs semantic vs hybrid retrieval (recall@k and MRR), input drift monitoring, and sampled LLM-as-a-judge quality monitoring in production. The LLM runs compare accuracy (macro-F1), calibration error, label stability across repeats, latency, token cost and rationale faithfulness judged by an LLM.
 - **How it is demonstrated:** the MLflow UI (run comparison charts, per-run confusion matrices, prediction tables, traces); live `/predict`, `/decide` and `/answer` answering the same question side by side; `/drift` and `/stats` for production monitoring; and `needs_review` when confidence falls below 0.55.
-- **Completed beyond the Milestone 2 baseline:** few-shot prompting, confidence-based human-review routing, semantic/hybrid retrieval, drift detection (PSI and out-of-vocabulary rate), and background faithfulness judging of `/answer` rationales. Full 200-question sweeps can be re-run with `python -m src.evaluate_llm --limit 200 --experiment medlabel-llm-eval-full`.
+- **Completed beyond the Milestone 2 baseline:** few-shot prompting, confidence-based human-review routing, semantic/hybrid retrieval, drift detection (PSI and out-of-vocabulary rate), background faithfulness judging of `/answer` rationales, and a full 200-question confirmation run in experiment `medlabel-llm-eval-full`.
 
 ## Tests
 
