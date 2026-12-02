@@ -302,6 +302,8 @@ def prompt_text(cfg: dict) -> str:
     lines.append(f"instructions: {p['instructions']}")
     if p["criteria"]:
         lines += [f"criteria[{k}]: {v}" for k, v in llm.LABEL_CRITERIA.items()]
+    if p.get("examples"):
+        lines.append(llm.examples_text())
     return "\n".join(lines)
 
 
@@ -466,12 +468,14 @@ def evaluate_retrieval(questions: pd.DataFrame, contexts: Contexts):
             f"retrieval    {method:<10} recall@1={metrics['recall_at_1']:.3f} "
             f"recall@5={metrics['recall_at_5']:.3f} mrr={metrics['mrr']:.3f}"
         )
-    mlflow.set_experiment(EXPERIMENT)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--limit", type=int, default=50, help="questions from the test set")
+    parser.add_argument(
+        "--experiment", default=EXPERIMENT, help="MLflow experiment, e.g. for full test set runs"
+    )
     parser.add_argument("--sweeps", nargs="*", default=list(sweeps()), choices=list(sweeps()))
     parser.add_argument("--runs", nargs="*", help="only these run names (default: all in sweeps)")
     parser.add_argument("--workers", type=int, default=4)
@@ -515,7 +519,7 @@ def main():
     mlflow.set_tracking_uri(os.getenv("MLFLOW_TRACKING_URI", "sqlite:///mlflow.db"))
     if args.retrieval_quality:
         evaluate_retrieval(quality_set, contexts)
-    mlflow.set_experiment(EXPERIMENT)
+    mlflow.set_experiment(args.experiment)
     mix = items["label"].value_counts().to_dict()
     print(f"Evaluating {len(items)} test questions, label mix {mix}")
     for sweep, name, cfg in selected:
