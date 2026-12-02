@@ -136,6 +136,19 @@ def test_prompt_variants_change_the_request():
     assert "expert" in expert["instructions"].lower()
 
 
+def test_fewshot_prompt_adds_one_example_per_label():
+    fake = FakeGemini()
+    llm.decide(fake, "Does X help?", "ctx", prompt_id="fewshot")
+    llm.generate(fake, "Does X help?", "ctx", prompt_id="fewshot")
+    instructions = fake.decision_calls[0]["questions"]["answer"]["instructions"]
+    contents = fake.generate_calls[0]["contents"]
+    for text in (instructions, contents):
+        assert text.count("Answer: ") == 3
+        assert all(f"Answer: {lbl}" in text for lbl in llm.LABELS)
+        assert text.index("Worked examples") < text.index("Does X help?")
+    assert "Worked examples" not in llm.build_prompt("criteria", "Q?")[1]
+
+
 def test_judge_rationale_normalises_score():
     out = llm.judge_rationale(FakeGemini(), "abstract", "rationale")
     assert out["score"] == pytest.approx(2.4 / 3)
