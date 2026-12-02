@@ -3,3 +3,7 @@ target-version = "py311"
 
 [lint]
 select = ["E", "F", "W"]
+
+# PPTX builder embeds Office Open XML strings that cannot be wrapped cleanly.
+[lint.per-file-ignores]
+"scripts/build_final_pptx.py" = ["E501"]
