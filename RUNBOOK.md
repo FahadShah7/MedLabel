@@ -8,7 +8,7 @@ How to deploy, check, redeploy and roll back the MedLabel API.
 |---|---|
 | Platform | Render web service `medlabel` (Docker runtime, free plan), defined in `render.yaml` |
 | Source | `main` branch of this repository, built from `Dockerfile` |
-| Images | Every push to `main` is also pushed by CI to `ghcr.io/fahadshah7/medlabel` as `sha-<commit>` and `latest`; release tags are pushed as `v1.0-milestone1`, `v2.0-milestone2`, ... |
+| Images | Every push to `main` is also pushed by CI to `ghcr.io/fahadshah7/medlabel` as `sha-<commit>` and `latest`; release tags are pushed as `v1.0-milestone1`, `v2.0-milestone2` and `v3.0-final` (the current release) |
 | Secrets | `GEMINI_API_KEY`, set in the Render dashboard (Environment tab). Never committed. |
 | Health | `GET /health` (Render health check and Docker `HEALTHCHECK`) |
 | Monitoring | `GET /stats` (request count, error count, average latency, per-endpoint latency, predicted label counts, drift status, answer quality), `GET /drift`, and the Render Logs tab (one JSON line per request, plus `drift_alert` and `quality_alert` lines) |
@@ -54,7 +54,7 @@ Use the first option that applies.
    docker run -d -p 8000:8000 --name medlabel ghcr.io/fahadshah7/medlabel:v1.0-milestone1
    ```
    On Render, the same tag can be deployed by creating a service of type **Existing Image** with that image URL.
-3. **Revert the code.** `git revert <bad-commit>`, open a pull request and merge it. CI and auto-deploy ship the fix.
+3. **Revert the code.** `git revert <bad-commit>`, open a pull request and merge it. Once CI passes, ship the fix with **Manual Deploy > Deploy latest commit**.
 4. **Roll back only the model.** Both model versions are in the image. Set the environment variable `MODEL_PATH=models/medlabel_v1.joblib` in Render and save; the service restarts on the older model.
 
 After any rollback, run the checks in "Checking a deployment" and confirm `/health` shows the expected `model_version`.

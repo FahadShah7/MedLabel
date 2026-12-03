@@ -253,12 +253,12 @@ Includes trained model + embedding index so semantic search works in the contain
 ### Jobs (in order)
 1. **lint** — `ruff check .`  
 2. **test** — `pytest` (Gemini uses a **fake client**; no API key in CI)  
-3. **build** — `docker build`, run container, wait healthy, smoke-test `/health`, `/predict`, `/stats`, then push to **GHCR** on pushes to `main` / tags  
+3. **build** — `docker build`, run container, wait healthy, smoke-test `/health`, `/predict`, `/stats`, `/drift`, then push to **GHCR** on pushes to `main` / tags  
 
 ### Tags / images
 - `ghcr.io/fahadshah7/medlabel:latest`  
 - `ghcr.io/fahadshah7/medlabel:sha-...`  
-- `ghcr.io/fahadshah7/medlabel:v2.0-milestone2`  
+- `ghcr.io/fahadshah7/medlabel:v2.0-milestone2` and `:v3.0-final` (current release)  
 
 ### Branching
 `feat/`, `fix/`, `infra/` branches → peer-reviewed PRs into `main`.
