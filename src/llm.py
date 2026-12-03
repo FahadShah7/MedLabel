@@ -54,6 +54,39 @@ PROMPTS = {
     },
 }
 
+PROMPTS["fewshot"] = {**PROMPTS["criteria"], "examples": True}
+PROMPT_IDS = tuple(PROMPTS)  # used by the API and by evaluation sweeps
+
+# One worked example per label, all from the training split, so no test answer leaks in.
+FEWSHOT_EXAMPLES = [
+    {
+        "question": "Does oxybutynin hydrochloride cause arrhythmia in children with bladder "
+        "dysfunction?",
+        "abstract": "In this study, we have determined that the QT interval changes significantly "
+        "depending on the use of oxybutynin. The QT changes increased cardiac arrhythmia in "
+        "children.",
+        "label": "yes",
+        "why": "The study directly reports the effect in question.",
+    },
+    {
+        "question": "Can 'high-risk' human papillomaviruses (HPVs) be detected in human breast "
+        "milk?",
+        "abstract": "We evaluated HPV infection in breast milk from 21 HPV-positive and 11 "
+        "HPV-negative mothers. Of the 32 milk specimens, no 'high-risk' HPV DNA was detected.",
+        "label": "no",
+        "why": "The study looked for the effect and did not find it.",
+    },
+    {
+        "question": "Is a specialised training of phonological awareness indicated in every "
+        "preschool child?",
+        "abstract": "In the whole group only a slight difference was found between both training "
+        "modalities. However, children with a history of hearing loss profited most from the "
+        "specialized training program.",
+        "label": "maybe",
+        "why": "The benefit holds only for a subgroup, so the evidence is partial.",
+    },
+]
+
 JUDGE_LEVELS = [
     "Unfaithful: the rationale contradicts the abstract or invents findings.",
     "Weak: the rationale is vague or only loosely tied to the abstract.",
@@ -92,9 +125,21 @@ def _get(obj, name):
     return obj[name] if isinstance(obj, dict) else getattr(obj, name)
 
 
+def examples_text() -> str:
+    blocks = [
+        f"Question: {ex['question']}\nAbstract: {ex['abstract']}\n"
+        f"Answer: {ex['label']} ({ex['why']})"
+        for ex in FEWSHOT_EXAMPLES
+    ]
+    return "Worked examples:\n\n" + "\n\n".join(blocks)
+
+
 def build_prompt(prompt_id: str, question: str) -> tuple[str | None, str]:
     p = PROMPTS[prompt_id]
-    return p["system"], p["instructions"].format(question=question)
+    instructions = p["instructions"].format(question=question)
+    if p.get("examples"):
+        instructions = f"{examples_text()}\n\nNow the real question.\n{instructions}"
+    return p["system"], instructions
 
 
 def decide(client, question: str, context: str, prompt_id: str = "criteria") -> dict:

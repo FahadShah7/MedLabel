@@ -1,6 +1,6 @@
 # AI Usage
 
-This file records how AI tools were used in the MedLabel project, as required by the course and promised in our Milestone 0 proposal. It covers Milestone 1 and will be updated for Milestone 2.
+This file records how AI tools were used in the MedLabel project, as required by the course and promised in our Milestone 0 proposal. It covers Milestone 1, Milestone 2, and the final focus work.
 
 ## Summary
 
@@ -65,6 +65,8 @@ Tool: **Cursor** (agent mode, Claude model), plus **Claude in Chrome** to naviga
 | API, Docker, CI, deployment | Drafted `/decide`, `/answer`, `/stats`, the Dockerfile, `ci.yml`, `render.yaml` and `RUNBOOK.md` | Deployed to Render, checked CI runs, tested the live endpoints |
 | Tests | Drafted Gemini tests with a fake client and `/stats` tests | Ran them locally and in CI |
 | Debugging | Worked around Windows Application Control blocking compiled packages and a full system drive | Approved and verified the fixes |
+| Drift and quality monitoring | Drafted `src/monitoring.py`, `/drift`, sampled LLM-judge background tasks and tests | Reviewed the PSI thresholds, ran the monitoring tests and checked `/stats` fields |
+| Few-shot prompt and confidence routing | Drafted the few-shot examples, `needs_review` flag and presentation deck | Chose the examples from the training split, set the 0.55 threshold and checked the live API |
 
 AI was not used to produce any evaluation numbers. All metrics in the README come from our own MLflow runs.
 

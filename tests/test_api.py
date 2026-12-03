@@ -39,6 +39,7 @@ def test_predict_returns_valid_label(client):
     assert "probabilities" in body
     assert set(body["probabilities"].keys()) == {"yes", "no", "maybe"}
     assert round(sum(body["probabilities"].values()), 2) == 1.0
+    assert body["needs_review"] is (body["confidence"] < 0.55)
 
 
 def test_predict_uses_provided_context(client):
