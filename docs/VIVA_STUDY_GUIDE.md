@@ -394,6 +394,129 @@ A: Point to `CONTRIBUTION.md`. Still be able to explain teammates’ parts for t
 
 ---
 
+## 18b. Hard viva questions (practise these out loud)
+
+### Data and metric
+
+**Q: Why macro-F1 and not weighted-F1?**  
+A: Weighted-F1 weights each class by its size, so "yes" (55%) dominates again. Macro-F1 gives yes, no and maybe equal weight, so a model that ignores "maybe" is punished.
+
+**Q: Your test set has 200 questions and only about 22 "maybe". How reliable are your numbers?**  
+A: Not very precise. One "maybe" question flipping changes maybe-F1 by several points. That is why we say the top six classical runs (0.388–0.403) are probably tied, and why we confirmed the 50-question LLM sweep on all 200. A proper fix is bootstrap confidence intervals or cross-validation; we did not add them.
+
+**Q: You picked the champion on the test set. Isn't that data leakage?**  
+A: Yes, it is selection bias, and we say so on the slide. The honest fix is a validation split carved out of the 800 training questions (or cross-validation), pick the model there, and touch the test set once.
+
+**Q: Does the abstract give away the answer?**  
+A: No. We use PubMedQA's `contexts` (the abstract without its conclusion). The conclusion (`long_answer`) is never fed to the model (`src/prepare_data.py`).
+
+**Q: Why stratified splitting?**  
+A: "maybe" is only 11%. A random split could leave the test set with very few "maybe" questions; stratifying keeps 55/34/11 in both sets.
+
+### Classical model
+
+**Q: Why does removing class weighting raise accuracy but drop macro-F1 (0.403 → 0.304)?**  
+A: Without `class_weight="balanced"` the model just predicts the majority classes and stops predicting "maybe". Accuracy rises because "yes" is common; maybe-F1 falls to near zero, which drags macro-F1 down.
+
+**Q: The question-only model scores 0.381, almost the same as with the abstract. What does that tell you?**  
+A: TF-IDF mostly learns wording patterns in the question, not evidence from the abstract. It can't reason over the abstract, which is why the LLMs (which read the evidence) win by about 0.28.
+
+**Q: What do `sublinear_tf=True` and `min_df=2` do?**  
+A: `sublinear_tf` uses 1 + log(term count), so a word repeated ten times doesn't count ten times. `min_df=2` drops words that appear in only one document, removing typos and one-off noise.
+
+**Q: Why not BioBERT or fine-tuning?**  
+A: The course says a simple scikit-learn model is enough, and fine-tuning needs a GPU. Our modern-model comparison is the Gemini part; the classical model is the cheap, fast, offline baseline.
+
+**Q: The file is `medlabel_v2.joblib` but the registry says Version 1. Why?**  
+A: "v2" is our file name for the Milestone 2 model (v1 was Milestone 1). The registry was created in Milestone 2, so its first registered version is 1. `/health` reports `model_version: medlabel_v2`.
+
+### Gemini and LLM evaluation
+
+**Q: How exactly do you compute calibration error?**  
+A: Expected calibration error with 5 confidence bins. In each bin we compare average confidence with actual accuracy, take the gap, and weight it by how many predictions fall in the bin. 0 means confidence matches reality (`expected_calibration_error` in `src/evaluate_llm.py`).
+
+**Q: Why is the generative model's confidence badly calibrated?**  
+A: It reports its own confidence as a number in the JSON; nothing forces that number to match how often it is right. Decision 1 returns probabilities over the options, which is what calibration measures.
+
+**Q: At temperature 0 the label still changed on 6% of questions. How?**  
+A: Temperature 0 is greedy decoding, but hosted LLMs are not perfectly deterministic (batching and floating-point differences on the server). That is why we measured label stability with repeats instead of assuming it.
+
+**Q: You use Gemini to judge Gemini. Isn't that biased?**  
+A: There is a risk of self-preference bias. We reduce it slightly by using a different model as judge (Decision 1 judging Flash Lite rationales) and by asking a narrow question (is the rationale supported by this abstract?). The proper check is to hand-label a sample and measure agreement with the judge; we have not done that.
+
+**Q: Could Gemini have memorised PubMedQA (data contamination)?**  
+A: Possible, since the dataset is public since 2019. But with no abstract the generative model answered "maybe" every time (macro-F1 0.061), so it is not recalling answers from memory; it relies on the abstract we give it.
+
+**Q: Why did the simplest prompt work best for Decision 1?**  
+A: Adding definitions (`criteria`) or an expert persona pushed it towards "maybe" (maybe rate 0.10 → 0.26 → 0.30), which hurt accuracy. More instructions are not automatically better.
+
+**Q: Are your 50-question sweep differences significant?**  
+A: Small differences are not. There are only 5 "maybe" questions in the sample. That is why we re-ran the key comparisons on all 200 test questions (`medlabel-llm-eval-full`).
+
+**Q: Don't cached responses make your latency numbers fake?**  
+A: Latency is recorded on the original call and stored with the response. The bigger caveat is that free-tier rate-limit waits are included, so latency is not comparable between runs; we say that in the README.
+
+### Retrieval
+
+**Q: Recall@1 of 0.995 sounds too good. Why so high?**  
+A: Every question was written from one of the 1,000 abstracts in the corpus, so the right abstract is always present and shares the topic. For a brand-new question whose study is not in the corpus, recall would be far lower. That is why we also tested excluding the own abstract.
+
+**Q: Why k = 60 in reciprocal rank fusion?**  
+A: It's the standard value from the original RRF paper (Cormack et al., 2009). It stops the top rank of one list from dominating. We did not tune it.
+
+**Q: Why is hybrid worse than semantic alone?**  
+A: RRF weights both lists equally. When BM25 ranks a wrong abstract first, fusion can pull that wrong abstract up. Semantic alone is already near perfect here, so BM25 mostly adds noise.
+
+**Q: How would retrieval scale to 10 million abstracts?**  
+A: An exact NumPy scan stops working. 10M × 768 floats × 4 bytes is about 30 GB. We would use an approximate nearest-neighbour index (FAISS or HNSW) in a vector database, and precompute embeddings in batches.
+
+### Serving and security
+
+**Q: What happens if Gemini is down or the quota is exhausted?**  
+A: `/decide` and `/answer` return 502 with a clear message; `/predict` and BM25 `/explain` keep working because they are local. The console shows the error, and the user can switch the model to TF-IDF and search to BM25.
+
+**Q: Is the API safe from prompt injection?**  
+A: Only partly. The question goes into the Gemini prompt, so someone could try to inject instructions. But the response is forced into a strict JSON schema with only yes/no/maybe labels, so the worst case is a wrong label, not arbitrary output. We validate length (5–1,000 characters) with Pydantic.
+
+**Q: What's missing for real production use?**  
+A: Authentication and rate limiting, persistent metrics (Prometheus or a time-series store), a validation split for model selection, hand-checked judge labels, an ANN index for a bigger corpus, and a staged rollout (canary) instead of manual deploys.
+
+**Q: Is the in-memory `/stats` dict safe with concurrent requests?**  
+A: FastAPI runs sync endpoints in a thread pool, so counter updates could race in rare cases and miss a count. For a demo service that's acceptable; production would use atomic metrics (Prometheus client) instead.
+
+### Monitoring
+
+**Q: What is PSI and why 0.10 / 0.25?**  
+A: Population stability index: sum over bins of (live − reference) × ln(live / reference). 0.10 and 0.25 are the common rule-of-thumb thresholds from credit-risk monitoring: below 0.1 stable, 0.1–0.25 moderate shift, above 0.25 significant shift.
+
+**Q: You detect input drift. Can you detect when the model becomes wrong?**  
+A: Not directly. There are no true labels in production, so we can't compute live accuracy. We monitor proxies: input drift, predicted-label mix, and LLM-judge faithfulness of rationales. Real accuracy needs human-labelled feedback.
+
+**Q: Your drift check said "warning" on normal questions once. Is it broken?**  
+A: No. With a small window (about 50 questions, some repeated) question-length PSI was 0.119, just over 0.10. With 80 distinct held-out questions all checks were ok. That's why we require 30 samples and use a warning level before "drift".
+
+### Docker, CI and deployment
+
+**Q: Why a multi-stage Dockerfile?**  
+A: Stage 1 downloads PubMedQA with the heavy `datasets` library and writes CSVs. The final image copies only the CSVs, so `datasets` is not shipped and the serving image stays smaller.
+
+**Q: Why run as a non-root user?**  
+A: If someone exploited the app, they would not have root inside the container. It's a standard container security practice.
+
+**Q: Why commit the model file to Git instead of pulling it from the MLflow registry?**  
+A: Our MLflow runs locally, so Render can't reach it. Copying the file into the image makes it self-contained and reproducible: the image tag fully defines code + model. Trade-off: model updates need a rebuild, and the repo carries a binary file.
+
+**Q: Are your builds reproducible?**  
+A: Partly. scikit-learn (1.6.1) and rank-bm25 are pinned, because the saved model must load with the same scikit-learn version. Other packages use minimum versions (`>=`), so two builds months apart could differ. A lock file would fix that.
+
+**Q: Docker HEALTHCHECK vs Render's health check: what's the difference?**  
+A: Both call `/health`. Docker's marks the container healthy or unhealthy (used in CI before the smoke test). Render's decides whether a new deploy goes Live; if it fails, Render keeps the old version running.
+
+**Q: Why is CI not deploying automatically?**  
+A: Render was connected via a public repo URL, so it is not notified of pushes. We deploy manually after CI passes. Using the Render deploy hook from CI, or the blueprint with Render's GitHub app, would make it automatic.
+
+---
+
 ## 19. Limitations (say these honestly)
 
 - Classical macro-F1 is modest (~0.40); “maybe” is hard.  
