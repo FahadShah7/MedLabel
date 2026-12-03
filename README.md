@@ -4,7 +4,7 @@ An end-to-end MLOps pipeline for PubMedQA answer classification. Given a biomedi
 
 > MedLabel is a decision-support demo for a course project. It is not a clinical tool and does not give medical advice.
 
-**Live API:** `https://medlabel.onrender.com` (interactive docs at [`/docs`](https://medlabel.onrender.com/docs)). It runs on Render's free plan, so the first request after a quiet period takes about a minute. If the link is down, the service was shut down after grading to save cost.
+**Live service:** [medlabel.onrender.com](https://medlabel.onrender.com) opens the web console, where you ask a question and pick the model (TF-IDF, Gemini Decision 1, generative Gemini) and search method (BM25, semantic, hybrid). Interactive API docs are at [`/docs`](https://medlabel.onrender.com/docs), linked from the console menu. It runs on Render's free plan, so the first request after a quiet period takes about a minute. If the link is down, the service was shut down after grading to save cost.
 
 ## Architecture
 
@@ -37,7 +37,7 @@ git clone https://github.com/FahadShah7/MedLabel.git && cd MedLabel
 docker build -t medlabel . && docker run -p 8000:8000 -e GEMINI_API_KEY=<your-key> medlabel
 ```
 
-Open http://127.0.0.1:8000/docs. `docker ps` shows the container as `(healthy)` once `/health` passes. The `GEMINI_API_KEY` is optional: without it, `/predict`, `/explain` (BM25 search), `/health` and `/stats` work, while the two Gemini endpoints and semantic or hybrid search return 503. Get a key from [Google AI Studio](https://aistudio.google.com/apikey).
+Open http://127.0.0.1:8000 for the web console, or http://127.0.0.1:8000/docs for the API docs. `docker ps` shows the container as `(healthy)` once `/health` passes. The `GEMINI_API_KEY` is optional: without it, `/predict`, `/explain` (BM25 search), `/health` and `/stats` work, while the two Gemini endpoints and semantic or hybrid search return 503. Get a key from [Google AI Studio](https://aistudio.google.com/apikey).
 
 ### Local Python (Python 3.11+)
 
@@ -302,7 +302,7 @@ Deployment is on [Render](https://render.com): a Docker web service on the free 
 
 `make test` (or `pytest -v`) runs 46+ tests:
 - **Data** (`tests/test_prepare_data.py`): validation rules, duplicate `pubid`s, stratified and reproducible split, profiling.
-- **API** (`tests/test_api.py`): model loading, `/predict`, `/explain`, input validation (422), `/health`, `/metrics` and `/stats` counting requests and errors, root redirect, `needs_review`.
+- **API** (`tests/test_api.py`): model loading, `/predict`, `/explain`, input validation (422), `/health`, `/metrics` and `/stats` counting requests and errors, the web console at `/`, `needs_review`.
 - **Gemini** (`tests/test_gemini.py`): `/decide` and `/answer` with a fake Gemini client, temperature and model validation, invalid model output (502), missing key (503), prompt variants including few-shot, and the judge; semantic and hybrid search with fake embeddings, including rank fusion, excluding a question's own abstract, and 503 without a key or index.
 - **Monitoring** (`tests/test_monitoring.py`): PSI drift signals, out-of-vocabulary rise, `/drift` and quality fields on `/stats`.
 
