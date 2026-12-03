@@ -10,7 +10,7 @@ from typing import Literal
 import joblib
 import pandas as pd
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from src import llm
@@ -20,6 +20,8 @@ from src.retrieval import INDEX_PATH, Retriever, load_corpus, load_index
 MODEL_PATH = Path(os.getenv("MODEL_PATH", "models/medlabel_v2.joblib"))
 DATA_DIR = Path(os.getenv("DATA_DIR", "data"))
 EMBEDDINGS_PATH = Path(os.getenv("EMBEDDINGS_PATH", str(INDEX_PATH)))
+# Resolved from this file, not the working directory, so uvicorn, pytest and Docker all find it
+STATIC_DIR = Path(__file__).parent / "static"
 # Share of /answer responses graded by the LLM judge in the background (each costs one call)
 JUDGE_SAMPLE_RATE = float(os.getenv("JUDGE_SAMPLE_RATE", "0.2"))
 # Predictions below this confidence are flagged for human review
@@ -115,7 +117,12 @@ async def lifespan(app: FastAPI):
     state.clear()
 
 
-app = FastAPI(title="MedLabel", lifespan=lifespan)
+app = FastAPI(
+    title="MedLabel",
+    description="Yes / no / maybe answers for biomedical research questions. "
+    "[← Back to the MedLabel console](/)",
+    lifespan=lifespan,
+)
 
 
 @app.middleware("http")
@@ -220,8 +227,9 @@ def gemini_client():
 
 
 @app.get("/", include_in_schema=False)
-def root():
-    return RedirectResponse(url="/docs")
+def console():
+    """The web console; it calls the same public endpoints as cURL or Swagger."""
+    return FileResponse(STATIC_DIR / "index.html")
 
 
 @app.get("/health")

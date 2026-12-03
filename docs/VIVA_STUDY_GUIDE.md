@@ -176,7 +176,7 @@ Loads once: model joblib, BM25/corpus, embedding index, Gemini client (if key), 
 
 | Endpoint | Method | Purpose |
 |---|---|---|
-| `/` | GET | Redirects to `/docs` |
+| `/` | GET | Web console (`src/static/index.html`): ask a question, pick the model and search method; menu links to Swagger at `/docs` |
 | `/health` | GET | Status, model version, corpus size, Gemini/index flags |
 | `/predict` | POST | Classical TF-IDF prediction |
 | `/decide` | POST | Gemini Decision 1 |
@@ -318,7 +318,7 @@ Beyond baseline we also have:
 
 ~46 pytest tests:
 - **Data:** validation, split reproducibility, profiling  
-- **API:** model load, `/predict`, `/explain`, 422, `/health`, `/stats`, root redirect, `needs_review`  
+- **API:** model load, `/predict`, `/explain`, 422, `/health`, `/stats`, web console at `/`, `needs_review`  
 - **Gemini:** fake client for `/decide`/`/answer`, prompts, few-shot, 502/503, semantic/hybrid  
 - **Monitoring:** PSI, OOV, `/drift`, quality fields  
 
