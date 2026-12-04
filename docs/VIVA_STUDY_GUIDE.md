@@ -433,7 +433,13 @@ A: "v2" is our file name for the Milestone 2 model (v1 was Milestone 1). The reg
 ### Gemini and LLM evaluation
 
 **Q: How exactly do you compute calibration error?**  
-A: Expected calibration error with 5 confidence bins. In each bin we compare average confidence with actual accuracy, take the gap, and weight it by how many predictions fall in the bin. 0 means confidence matches reality (`expected_calibration_error` in `src/evaluate_llm.py`).
+A: It checks whether the model's confidence can be trusted. If the model says "I'm 80% sure" on many questions, it should be right on about 80% of them.  
+1. Put every answer into one of 5 groups by its confidence: 0–20%, 20–40%, 40–60%, 60–80%, 80–100%.  
+2. In each group, compare how sure the model said it was (average confidence) with how often it was actually right (accuracy).  
+3. The difference is that group's error. Example: average confidence 90% but only 70% correct gives an error of 0.20 (overconfident).  
+4. Average the group errors, giving bigger groups more weight.  
+
+0 means the confidence is honest. Decision 1 scored 0.029 (its 90% really means about 90%); the generative model scored 0.135 (it says it's more sure than it really is). Code: `expected_calibration_error` in `src/evaluate_llm.py`.
 
 **Q: Why is the generative model's confidence badly calibrated?**  
 A: It reports its own confidence as a number in the JSON; nothing forces that number to match how often it is right. Decision 1 returns probabilities over the options, which is what calibration measures.
