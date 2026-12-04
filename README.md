@@ -73,8 +73,6 @@ On Windows without `make`, run the commands in the `Makefile` directly, for exam
 
 Only a 50-row sample (`data/sample.csv`) is committed. `prepare_data.py` downloads the full dataset and writes `data/train.csv` and `data/test.csv` (ignored by Git). It rejects missing columns, missing values, duplicate `pubid`s, empty text and unexpected labels before splitting. Macro-F1 is used because 55% of answers are "yes", so accuracy would reward a model that always says "yes".
 
-Edit
-
 ## Classical model results (MLflow experiment `medlabel`)
 
 Eleven runs. The first five are from Milestone 1; the other six each change one thing from the Milestone 1 winner.
@@ -101,6 +99,24 @@ How to read these numbers honestly:
 - Removing class weighting drops macro-F1 from 0.403 to 0.304 while accuracy rises: the model stops predicting "maybe". This is the clearest evidence for using balanced class weights and macro-F1.
 - Dropping the abstract costs only 0.02 macro-F1, so TF-IDF gets most of its signal from the question wording rather than the evidence.
 - The top six runs are within 0.02 of each other. On a 200-question test set that gap is likely noise.
+
+**Cross-validation check** (`make cv`, MLflow experiment `medlabel-cv`). The table above picks the winner on the test set. To pick without touching it, `src/cross_validate.py` runs 5-fold stratified cross-validation of every config on the 800 training questions:
+
+| Run | CV macro-F1 (mean ± std) | Test macro-F1 |
+|---|---|---|
+| **logreg_uni_C1** | **0.406 ± 0.045** | 0.403 |
+| logreg_uni_C1_5k_features | 0.406 ± 0.042 | 0.402 |
+| logreg_bi_C01 | 0.404 ± 0.035 | 0.394 |
+| logreg_char_C1 | 0.385 ± 0.032 | 0.396 |
+| logreg_bi_C1 | 0.383 ± 0.016 | 0.388 |
+| logreg_bi_C10 | 0.375 ± 0.019 | 0.391 |
+| logreg_uni_C1_question_only | 0.374 ± 0.013 | 0.381 |
+| linear_svm_uni_C1 | 0.310 ± 0.025 | 0.339 |
+| logreg_uni_C1_unbalanced | 0.293 ± 0.011 | 0.304 |
+| complement_nb_uni_a1 | 0.266 ± 0.018 | 0.245 |
+| nb_bi_a05 | 0.240 ± 0.005 | 0.237 |
+
+Cross-validation picks the same champion, and every test score falls within about one standard deviation of its CV mean, so the test-set choice did not overfit. The fold-to-fold spread (up to ±0.045) is larger than the gap between the top six runs, which confirms they are statistically tied.
 - Naive Bayes predicts "yes" for nearly everything (accuracy 0.55 equals the share of "yes"), so it is effectively a majority-class baseline.
 - The best run was chosen on the same test set it was scored on, so its score is slightly optimistic.
 

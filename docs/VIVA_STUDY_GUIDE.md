@@ -402,10 +402,13 @@ A: Point to `CONTRIBUTION.md`. Still be able to explain teammates’ parts for t
 A: Weighted-F1 weights each class by its size, so "yes" (55%) dominates again. Macro-F1 gives yes, no and maybe equal weight, so a model that ignores "maybe" is punished.
 
 **Q: Your test set has 200 questions and only about 22 "maybe". How reliable are your numbers?**  
-A: Not very precise. One "maybe" question flipping changes maybe-F1 by several points. That is why we say the top six classical runs (0.388–0.403) are probably tied, and why we confirmed the 50-question LLM sweep on all 200. A proper fix is bootstrap confidence intervals or cross-validation; we did not add them.
+A: Not very precise. One "maybe" question flipping changes maybe-F1 by several points. That is why we say the top six classical runs (0.388–0.403) are probably tied, and why we confirmed the 50-question LLM sweep on all 200. For the classical model we added 5-fold cross-validation: the fold-to-fold spread is up to ±0.045, bigger than the gap between the top six runs, which confirms they are tied. For the LLM runs we did not add confidence intervals (each extra run costs Gemini quota).
 
 **Q: You picked the champion on the test set. Isn't that data leakage?**  
-A: Yes, it is selection bias, and we say so on the slide. The honest fix is a validation split carved out of the 800 training questions (or cross-validation), pick the model there, and touch the test set once.
+A: Picking on the test set alone would be selection bias, so we checked it with 5-fold stratified cross-validation on the 800 training questions only (`src/cross_validate.py`, `make cv`, MLflow experiment `medlabel-cv`). CV picks the same champion, `logreg_uni_C1` (0.406 ± 0.045 CV vs 0.403 test), and every config's test score sits within about one standard deviation of its CV mean, so the test set did not mislead us.
+
+**Q: Why not use cross-validation for the Gemini runs too?**  
+A: Nothing is trained on the Gemini side, so there is nothing to fit per fold; CV is for choosing a trained model. What matters there is test-set size, which is why we confirmed on all 200 questions.
 
 **Q: Does the abstract give away the answer?**  
 A: No. We use PubMedQA's `contexts` (the abstract without its conclusion). The conclusion (`long_answer`) is never fed to the model (`src/prepare_data.py`).
