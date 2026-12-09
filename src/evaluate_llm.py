@@ -39,7 +39,7 @@ QUERY_CACHE_PATH = Path(".cache/query_embeddings.npz")
 EXPERIMENT = "medlabel-llm-eval"
 RETRIEVAL_EXPERIMENT = "medlabel-retrieval"
 RETRIEVAL_MODES = {"retrieved": "bm25", "semantic": "semantic", "hybrid": "hybrid"}
-BASELINE_MODEL = Path("models/medlabel_v2.joblib")
+BASELINE_MODEL = Path("models/medlabel_v3.joblib")
 SEED = 42
 
 GEN_BASE = {
@@ -164,8 +164,11 @@ class QueryEmbeddings:
     def key(text: str) -> str:
         return hashlib.sha256(f"{llm.EMBEDDING_MODEL}|{text}".encode()).hexdigest()
 
+    def missing(self, texts: list[str]) -> list[str]:
+        return sorted({t for t in texts if self.key(t) not in self.vectors})
+
     def fetch(self, client, texts: list[str]):
-        missing = sorted({t for t in texts if self.key(t) not in self.vectors})
+        missing = self.missing(texts)
         if not missing:
             return
         vectors = llm.embed(
@@ -387,7 +390,8 @@ def run_config(name, sweep, cfg, items, contexts, client, cache, baseline, args)
                 "mlflow.note.content": f"Sweep '{sweep}': {json.dumps(cfg)}",
             }
         )
-        mlflow.log_params({**cfg, "n_questions": len(rows), "eval_seed": SEED})
+        extra = {"tfidf_model": BASELINE_MODEL.stem} if engine(cfg) == "sklearn" else {}
+        mlflow.log_params({**cfg, **extra, "n_questions": len(rows), "eval_seed": SEED})
         mlflow.log_metrics(metrics)
         mlflow.log_text(prompt_text(cfg), "prompt.txt")
         mlflow.log_dict(cfg, "config.json")
@@ -508,13 +512,14 @@ def main():
     )
     if needs_semantic and contexts.retriever.embeddings is None:
         raise SystemExit(f"{INDEX_PATH} is missing: run python -m src.build_index first")
-    needs_gemini = needs_semantic or any(engine(cfg) != "sklearn" for _, _, cfg in selected)
-    client = llm.get_client() if needs_gemini else None
     # Retrieval quality uses the whole test split: 200 questions fit the free embedding quota
     quality_set = pd.read_csv(DATA_DIR / "test.csv")
-    if needs_semantic:
-        questions = pd.concat([items, quality_set]) if args.retrieval_quality else items
-        queries.fetch(client, questions["question"].tolist())
+    questions = pd.concat([items, quality_set]) if args.retrieval_quality else items
+    to_embed = queries.missing(questions["question"].tolist()) if needs_semantic else []
+    needs_gemini = bool(to_embed) or any(engine(cfg) != "sklearn" for _, _, cfg in selected)
+    client = llm.get_client() if needs_gemini else None
+    if to_embed:
+        queries.fetch(client, to_embed)
 
     mlflow.set_tracking_uri(os.getenv("MLFLOW_TRACKING_URI", "sqlite:///mlflow.db"))
     if args.retrieval_quality:

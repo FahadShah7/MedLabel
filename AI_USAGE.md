@@ -40,8 +40,8 @@ The proposal said AI would be used for "boilerplate, debugging and documentation
 
 These are things we found or know about, and they are also listed in the README:
 
-- Macro-F1 is modest (0.40), and "maybe" is weak (0.18).
-- The best run was selected using the test set, so its score is slightly optimistic. A separate validation split would fix this.
+- Macro-F1 is modest (0.43 after CV tuning; was 0.40), and "maybe" is still weak (0.20).
+- The Milestone 2 champion was selected on the test set. The served v3 model was chosen by 5-fold CV on training data only, so its test score is not optimistic from selection.
 - Training used each question's own abstract, but the API without a context uses retrieved passages that may come from a different abstract.
 - In the demo, retrieval can find a dataset question's own abstract because the corpus is the same dataset.
 - Confidence scores are not calibrated.
@@ -67,6 +67,8 @@ Tool: **Cursor** (agent mode, Claude model), plus **Claude in Chrome** to naviga
 | Debugging | Worked around Windows Application Control blocking compiled packages and a full system drive | Approved and verified the fixes |
 | Drift and quality monitoring | Drafted `src/monitoring.py`, `/drift`, sampled LLM-judge background tasks and tests | Reviewed the PSI thresholds, ran the monitoring tests and checked `/stats` fields |
 | Few-shot prompt and confidence routing | Drafted the few-shot examples, `needs_review` flag and presentation deck | Chose the examples from the training split, set the 0.55 threshold and checked the live API |
+| Cross-validated tuning (`src/tune.py`) | Drafted the 5-fold `GridSearchCV` search, nested MLflow logging and registration of `medlabel_v3` | Chose to tune by CV only, ran it, compared v2 and v3 in MLflow and confirmed the test score was used once |
+| Removing `/drift` | Removed the drift monitor, endpoint, console widget, tests and docs | Decided that input drift does not fit a RAG system that is not trained on our data, kept the LLM-judge quality monitor |
 
 AI was not used to produce any evaluation numbers. All metrics in the README come from our own MLflow runs.
 

@@ -8,16 +8,15 @@ from pathlib import Path
 from typing import Literal
 
 import joblib
-import pandas as pd
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from src import llm
-from src.monitoring import DriftMonitor, QualityMonitor
+from src.monitoring import QualityMonitor
 from src.retrieval import INDEX_PATH, Retriever, load_corpus, load_index
 
-MODEL_PATH = Path(os.getenv("MODEL_PATH", "models/medlabel_v2.joblib"))
+MODEL_PATH = Path(os.getenv("MODEL_PATH", "models/medlabel_v3.joblib"))
 DATA_DIR = Path(os.getenv("DATA_DIR", "data"))
 EMBEDDINGS_PATH = Path(os.getenv("EMBEDDINGS_PATH", str(INDEX_PATH)))
 # Resolved from this file, not the working directory, so uvicorn, pytest and Docker all find it
@@ -58,28 +57,6 @@ def retrieve(question: str, k: int = 3, method: str = "bm25") -> list[dict]:
         raise HTTPException(status_code=502, detail="Gemini embedding request failed") from exc
 
 
-def build_drift_monitor(model) -> DriftMonitor:
-    """Reference profile: the training questions and the model's predictions on them."""
-    path = DATA_DIR / "train.csv"
-    reference = pd.read_csv(path if path.exists() else DATA_DIR / "sample.csv")
-    texts = (reference["question"] + " " + reference["context"]).tolist()
-    return DriftMonitor(
-        reference_questions=reference["question"].tolist(),
-        reference_labels=[str(x) for x in model.predict(texts)],
-        vocabulary=model.steps[0][1].vocabulary_,
-        labels=[str(c) for c in model.classes_],
-    )
-
-
-def observe(question: str, predicted_label: str | None = None):
-    monitor: DriftMonitor = state["drift"]
-    before = monitor.report()["status"]
-    monitor.observe(question, predicted_label)
-    report = monitor.report()
-    if report["status"] == "drift" and before != "drift":
-        logger.warning(json.dumps({"event": "drift_alert", **report}))
-
-
 def judge_in_background(context: str, rationale: str):
     try:
         score = llm.judge_rationale(state["gemini"], context, rationale)["score"]
@@ -98,7 +75,6 @@ async def lifespan(app: FastAPI):
     if not MODEL_PATH.exists():
         raise FileNotFoundError(f"Model artifact not found at {MODEL_PATH}")
     state["model"] = joblib.load(MODEL_PATH)  # loaded once, at startup
-    state["drift"] = build_drift_monitor(state["model"])
     state["quality"] = QualityMonitor()
     corpus = load_corpus(DATA_DIR)
     embeddings = load_index(EMBEDDINGS_PATH, [r["pubid"] for r in corpus])
@@ -262,15 +238,8 @@ def get_stats():
             for path, ep in stats["by_endpoint"].items()
         },
         "predicted_labels": stats["labels"],
-        "drift_status": state["drift"].report()["status"] if "drift" in state else None,
         "answer_quality": state["quality"].report() if "quality" in state else None,
     }
-
-
-@app.get("/drift")
-def drift():
-    """Input drift of recent questions against the training questions."""
-    return state["drift"].report()
 
 
 @app.get("/metrics")
@@ -289,7 +258,6 @@ def predict(req: PredictRequest):
     prob_dict = {cls_name: round(float(prob), 4) for cls_name, prob in zip(classes, probs)}
     confidence = round(float(probs[best]), 4)
     count_label(classes[best])
-    observe(req.question, predicted_label=classes[best])
     return PredictResponse(
         label=classes[best],
         confidence=confidence,
@@ -311,7 +279,6 @@ def decide(req: PredictRequest):
         raise HTTPException(status_code=502, detail="Gemini Decision request failed") from exc
     confidence = round(out["confidence"], 4)
     count_label(out["label"])
-    observe(req.question)
     return DecideResponse(
         label=out["label"],
         confidence=confidence,
@@ -342,7 +309,6 @@ def answer(req: AnswerRequest, background_tasks: BackgroundTasks):
     if out["label"] is None:
         raise HTTPException(status_code=502, detail="Gemini returned an invalid answer")
     count_label(out["label"])
-    observe(req.question)
     if context and out["rationale"] and random.random() < JUDGE_SAMPLE_RATE:
         background_tasks.add_task(judge_in_background, context, out["rationale"])
     return AnswerResponse(

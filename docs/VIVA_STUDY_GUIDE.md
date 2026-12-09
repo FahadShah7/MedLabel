@@ -7,7 +7,7 @@ Live API: `https://medlabel.onrender.com` · Repo: `https://github.com/FahadShah
 
 ## 1. One-minute elevator pitch
 
-> MedLabel answers biomedical research questions as **yes / no / maybe** using PubMed evidence. We built a full MLOps loop: data prep → classical TF-IDF model in MLflow → Gemini Decision 1 and generative Gemini evaluation → FastAPI service with BM25/semantic/hybrid retrieval → Docker → GitHub Actions CI → Render deployment with `/stats` and drift monitoring. Our project focus is extensive MLflow experimentation and LLM-as-a-judge evaluation.
+> MedLabel answers biomedical research questions as **yes / no / maybe** using PubMed evidence. We built a full MLOps loop: data prep → classical TF-IDF model in MLflow → Gemini Decision 1 and generative Gemini evaluation → FastAPI service with BM25/semantic/hybrid retrieval → Docker → GitHub Actions CI → Render deployment with `/stats` and sampled LLM-judge quality monitoring. Our project focus is extensive MLflow experimentation and LLM-as-a-judge evaluation.
 
 ---
 
@@ -34,6 +34,7 @@ Live API: `https://medlabel.onrender.com` · Repo: `https://github.com/FahadShah
 PubMedQA
    ↓ prepare_data.py   (validate + stratified split)
    ↓ train.py          (11 TF-IDF runs → medlabel_v2.joblib + MLflow registry)
+   ↓ tune.py           (5-fold CV grid search → medlabel_v3.joblib, new champion)
    ↓ build_index.py    (Gemini embeddings → corpus_embeddings.npz)
    ↓ evaluate_llm.py   (prompt/model/temp/param/retrieval sweeps in MLflow)
    ↓ FastAPI app.py    (loads model + BM25 + embeddings at startup)
@@ -56,14 +57,21 @@ Simple, fast, reproducible, enough for a course baseline. Deep learning was not 
 ### MLflow experiment `medlabel`
 - **11 configurations** (unigrams/bigrams, C values, class weight, char n-grams, question-only, Complement NB, linear SVM, etc.)
 - Logs parameters, macro-F1, accuracy, per-class F1, confusion matrix, model artifact
-- Best run registered as **`medlabel-classifier`** with alias **`champion`**
-- Saved file: `models/medlabel_v2.joblib` (v1 kept for rollback)
+- Best run registered as **`medlabel-classifier`** version 1 (`models/medlabel_v2.joblib`)
+
+### Cross-validated tuning, experiment `medlabel-tuning` (`src/tune.py`, `make tune`)
+- `GridSearchCV` over 96 combinations: `C` (0.3, 1, 3, 10), unigrams vs bigrams, `min_df` (1, 2, 5), `max_df` (0.5, 1.0), English stop words or not
+- Each scored by **5-fold stratified CV on the 800 training questions only**; the test set is used once, at the end
+- Winner: **C=3**, unigrams, `min_df=2`, no stop-word removal. Refit on all training data → `models/medlabel_v3.joblib`, registry **version 2**, alias **`champion`**; this is what the API serves
+- Each candidate is a nested MLflow run; the parent run has `cv_top15.png`, the CV results table and the confusion matrix
 
 ### Numbers to remember
-| Model | Macro-F1 (test) |
-|---|---|
-| Best classical (logreg_uni_C1) | **~0.40** |
-| Weak “maybe” class | hard for classical models |
+| Model | CV macro-F1 | Macro-F1 (test) | Accuracy |
+|---|---|---|---|
+| logreg_uni_C1 (v2, Milestone 2) | 0.406 ± 0.045 | 0.403 | 0.515 |
+| **logreg_cv_tuned (v3, served)** | **0.420 ± 0.052** | **0.428** | **0.555** |
+
+Per-class F1 of v3: yes 0.678, no 0.406, maybe 0.200 (all up from v2). The "maybe" class is still hard for classical models.
 
 ### If asked “why is F1 low?”
 PubMedQA is hard; “maybe” is rare and ambiguous; TF-IDF cannot understand deep medical reasoning. LLMs do better when they see the gold abstract.
@@ -131,14 +139,16 @@ Responses cached in `.cache/llm_eval.jsonl` so reruns are free and reproducible.
 |---|---|---|
 | Decision 1 plain | **0.613** | **0.043** |
 | Generative criteria | 0.587 | 0.205 |
-| TF-IDF | 0.340 | ~0.10 |
+| TF-IDF (v3) | 0.356 | ~0.10 |
 
 **Full 200-question set**
 | Run | Macro-F1 | Calibration |
 |---|---|---|
 | Generative criteria | **0.694** | 0.135 |
 | Decision 1 plain | 0.681 | **0.029** |
-| TF-IDF | 0.403 | 0.087 |
+| TF-IDF (v3) | 0.428 | 0.054 |
+
+The TF-IDF rows were re-run with the CV-tuned v3 model (they were 0.340 and 0.403 with v2). Gemini rows are unchanged: tuning the classical model does not affect them.
 
 **Retrieval quality (200 Qs, find own abstract among 1000)**
 | Method | Recall@1 | MRR |
@@ -170,7 +180,7 @@ If we **exclude** the question’s own abstract, every model’s F1 collapses (~
 ## 8. FastAPI service (`src/app.py`)
 
 ### Startup (lifespan)
-Loads once: model joblib, BM25/corpus, embedding index, Gemini client (if key), drift + quality monitors.
+Loads once: model joblib, BM25/corpus, embedding index, Gemini client (if key), answer-quality monitor.
 
 ### Endpoints
 
@@ -182,8 +192,7 @@ Loads once: model joblib, BM25/corpus, embedding index, Gemini client (if key), 
 | `/decide` | POST | Gemini Decision 1 |
 | `/answer` | POST | Generative label + rationale (+ optional prompt) |
 | `/explain` | POST | Top passages only |
-| `/stats` | GET | Request count, errors, latency, labels, drift/quality summary |
-| `/drift` | GET | Detailed input-drift report |
+| `/stats` | GET | Request count, errors, latency, labels, answer-quality summary |
 | `/metrics` | GET | Small subset of stats (Milestone 1) |
 
 ### Request validation
@@ -212,19 +221,14 @@ In-memory counters: requests, errors, total latency, per-endpoint latency, predi
 
 **Demo line:** “I send a few `/predict`s, open `/stats`, count goes up.”
 
-### Input drift (`/drift`)
-Compares recent questions to **training** questions after ≥30 samples:
-- Question-length **PSI**
-- **Out-of-vocabulary** rate vs TF-IDF vocab
-- Predicted-label mix **PSI**
-
-Statuses: `insufficient_data` → `ok` → `warning` → `drift`. Drift logs a warning JSON event.
-
 ### Answer quality
 About **20%** of `/answer` calls (configurable `JUDGE_SAMPLE_RATE`) are judged in the background for faithfulness. Low mean score raises a quality alert.
 
 **If asked “is this Prometheus?”**  
-No — course only needs minimal monitoring. We chose a counter endpoint + logs + simple drift, which is demonstrable in grading.
+No — course only needs minimal monitoring. We chose a counter endpoint + logs + sampled LLM-judge quality, which is demonstrable in grading.
+
+**If asked “why no drift endpoint?”**  
+We removed it. The questions are answered from retrieved evidence by Gemini at request time, so the generative and decision models are not trained on our data and there is no training distribution for them to drift from. For a RAG system, the useful production signal is answer quality, which the sampled LLM judge measures directly.
 
 ---
 
@@ -253,7 +257,7 @@ Includes trained model + embedding index so semantic search works in the contain
 ### Jobs (in order)
 1. **lint** — `ruff check .`  
 2. **test** — `pytest` (Gemini uses a **fake client**; no API key in CI)  
-3. **build** — `docker build`, run container, wait healthy, smoke-test `/health`, `/predict`, `/stats`, `/drift`, then push to **GHCR** on pushes to `main` / tags  
+3. **build** — `docker build`, run container, wait healthy, smoke-test `/health`, `/predict`, `/stats`, then push to **GHCR** on pushes to `main` / tags  
 
 ### Tags / images
 - `ghcr.io/fahadshah7/medlabel:latest`  
@@ -291,7 +295,8 @@ Beyond baseline we also have:
 - Semantic + hybrid search  
 - Few-shot prompt  
 - Confidence `needs_review`  
-- Drift + quality monitors  
+- Cross-validated hyperparameter tuning (test macro-F1 0.403 → 0.428)  
+- Sampled LLM-judge quality monitor  
 - Full 200-question confirmation experiment  
 
 **How we demonstrate:** MLflow UI + live side-by-side `/predict`, `/decide`, `/answer`.
@@ -320,7 +325,7 @@ Beyond baseline we also have:
 - **Data:** validation, split reproducibility, profiling  
 - **API:** model load, `/predict`, `/explain`, 422, `/health`, `/stats`, web console at `/`, `needs_review`  
 - **Gemini:** fake client for `/decide`/`/answer`, prompts, few-shot, 502/503, semantic/hybrid  
-- **Monitoring:** PSI, OOV, `/drift`, quality fields  
+- **Monitoring:** quality alert, background judging, `/drift` is gone (404)  
 
 **Command:** `make test` or `pytest -v`
 
@@ -337,7 +342,8 @@ Beyond baseline we also have:
 | BM25 / semantic / hybrid | `src/retrieval.py` |
 | Build embedding index | `src/build_index.py` |
 | API | `src/app.py` |
-| Drift / quality | `src/monitoring.py` |
+| CV tuning | `src/tune.py`, `src/cross_validate.py` |
+| Answer quality | `src/monitoring.py` |
 | Docker | `Dockerfile` |
 | CI | `.github/workflows/ci.yml` |
 | Render | `render.yaml` |
@@ -355,7 +361,7 @@ Beyond baseline we also have:
 2. `/docs` → Try `/predict`  
 3. `/explain` with `"retrieval":"semantic"`  
 4. Same question on `/decide` then `/answer`  
-5. `/stats` (counts rose) and `/drift`  
+5. `/stats` (counts rose, `answer_quality`)  
 6. Local (optional): `docker ps` shows `(healthy)`  
 7. GitHub Actions: lint/test/build green on latest tag  
 
@@ -405,7 +411,13 @@ A: Weighted-F1 weights each class by its size, so "yes" (55%) dominates again. M
 A: Not very precise. One "maybe" question flipping changes maybe-F1 by several points. That is why we say the top six classical runs (0.388–0.403) are probably tied, and why we confirmed the 50-question LLM sweep on all 200. For the classical model we added 5-fold cross-validation: the fold-to-fold spread is up to ±0.045, bigger than the gap between the top six runs, which confirms they are tied. For the LLM runs we did not add confidence intervals (each extra run costs Gemini quota).
 
 **Q: You picked the champion on the test set. Isn't that data leakage?**  
-A: Picking on the test set alone would be selection bias, so we checked it with 5-fold stratified cross-validation on the 800 training questions only (`src/cross_validate.py`, `make cv`, MLflow experiment `medlabel-cv`). CV picks the same champion, `logreg_uni_C1` (0.406 ± 0.045 CV vs 0.403 test), and every config's test score sits within about one standard deviation of its CV mean, so the test set did not mislead us.
+A: Picking on the test set alone would be selection bias, so we checked it with 5-fold stratified cross-validation on the 800 training questions only (`src/cross_validate.py`, `make cv`, MLflow experiment `medlabel-cv`). CV picks the same champion, `logreg_uni_C1` (0.406 ± 0.045 CV vs 0.403 test), and every config's test score sits within about one standard deviation of its CV mean, so the test set did not mislead us. The served model now goes further: `src/tune.py` picks hyperparameters by CV alone and only then scores the winner once on the test set, so its 0.428 involves no test-set selection at all.
+
+**Q: How did cross-validation improve the model?**  
+A: The 11 hand-picked runs changed one setting at a time. `GridSearchCV` tried 96 combinations, each judged by 5-fold CV on training data. It found that weaker regularisation (C=3 instead of 1) works better: CV macro-F1 0.420 vs 0.406, test 0.428 vs 0.403, accuracy 0.555 vs 0.515, and every class's F1 improved. The gain is about half a fold standard deviation, so we call it modest but consistent, not a big jump.
+
+**Q: Why average over 5 folds instead of one validation split?**  
+A: With 800 training questions and about 88 "maybe", a single validation split of 160 has only about 18 "maybe" questions, so its score is noisy. Five folds use every training question for validation once and give a mean and a standard deviation, so we can see how stable a setting is. Stratification keeps the yes/no/maybe ratio the same in every fold.
 
 **Q: Why not use cross-validation for the Gemini runs too?**  
 A: Nothing is trained on the Gemini side, so there is nothing to fit per fold; CV is for choosing a trained model. What matters there is test-set size, which is why we confirmed on all 200 questions.
@@ -422,7 +434,7 @@ A: "maybe" is only 11%. A random split could leave the test set with very few "m
 A: Without `class_weight="balanced"` the model just predicts the majority classes and stops predicting "maybe". Accuracy rises because "yes" is common; maybe-F1 falls to near zero, which drags macro-F1 down.
 
 **Q: The question-only model scores 0.381, almost the same as with the abstract. What does that tell you?**  
-A: TF-IDF mostly learns wording patterns in the question, not evidence from the abstract. It can't reason over the abstract, which is why the LLMs (which read the evidence) win by about 0.28.
+A: TF-IDF mostly learns wording patterns in the question, not evidence from the abstract. It can't reason over the abstract, which is why the LLMs (which read the evidence) win by about 0.25 on the full test set (0.681–0.694 vs 0.428).
 
 **Q: What do `sublinear_tf=True` and `min_df=2` do?**  
 A: `sublinear_tf` uses 1 + log(term count), so a word repeated ten times doesn't count ten times. `min_df=2` drops words that appear in only one document, removing typos and one-off noise.
@@ -431,7 +443,7 @@ A: `sublinear_tf` uses 1 + log(term count), so a word repeated ten times doesn't
 A: The course says a simple scikit-learn model is enough, and fine-tuning needs a GPU. Our modern-model comparison is the Gemini part; the classical model is the cheap, fast, offline baseline.
 
 **Q: The file is `medlabel_v2.joblib` but the registry says Version 1. Why?**  
-A: "v2" is our file name for the Milestone 2 model (v1 was Milestone 1). The registry was created in Milestone 2, so its first registered version is 1. `/health` reports `model_version: medlabel_v2`.
+A: "v2" is our file name for the Milestone 2 model (v1 was Milestone 1). The registry was created in Milestone 2, so its first registered version is 1. The CV-tuned `medlabel_v3.joblib` is registry version 2 and holds the `champion` alias; `/health` reports `model_version: medlabel_v3`.
 
 ### Gemini and LLM evaluation
 
@@ -495,14 +507,8 @@ A: FastAPI runs sync endpoints in a thread pool, so counter updates could race i
 
 ### Monitoring
 
-**Q: What is PSI and why 0.10 / 0.25?**  
-A: Population stability index: sum over bins of (live − reference) × ln(live / reference). 0.10 and 0.25 are the common rule-of-thumb thresholds from credit-risk monitoring: below 0.1 stable, 0.1–0.25 moderate shift, above 0.25 significant shift.
-
-**Q: You detect input drift. Can you detect when the model becomes wrong?**  
-A: Not directly. There are no true labels in production, so we can't compute live accuracy. We monitor proxies: input drift, predicted-label mix, and LLM-judge faithfulness of rationales. Real accuracy needs human-labelled feedback.
-
-**Q: Your drift check said "warning" on normal questions once. Is it broken?**  
-A: No. With a small window (about 50 questions, some repeated) question-length PSI was 0.119, just over 0.10. With 80 distinct held-out questions all checks were ok. That's why we require 30 samples and use a warning level before "drift".
+**Q: Can you detect when the model becomes wrong in production?**  
+A: Not directly. There are no true labels in production, so we can't compute live accuracy. We monitor proxies: the predicted-label mix on `/stats`, `needs_review` for low-confidence answers, and LLM-judge faithfulness of sampled `/answer` rationales. Real accuracy needs human-labelled feedback.
 
 ### Docker, CI and deployment
 
@@ -528,7 +534,7 @@ A: Render was connected via a public repo URL, so it is not notified of pushes. 
 
 ## 19. Limitations (say these honestly)
 
-- Classical macro-F1 is modest (~0.40); “maybe” is hard.  
+- Classical macro-F1 is modest (0.428 after CV tuning; was 0.403); “maybe” is hard.  
 - Free-tier rate limits affect latency numbers.  
 - Retrieval corpus = same dataset → own-abstract leakage possible in live API.  
 - Generative confidence is self-reported, not calibrated.  

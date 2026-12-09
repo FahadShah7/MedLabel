@@ -1,4 +1,4 @@
-.PHONY: help setup data train cv index eval mlflow test lint format check clean run docker-build docker-run
+.PHONY: help setup data train cv tune index eval mlflow test lint format check clean run docker-build docker-run
 
 IMAGE ?= medlabel
 
@@ -8,6 +8,7 @@ help:
 	@echo "  data         - Download PubMedQA, validate, and split data"
 	@echo "  train        - Train candidate models and log runs to MLflow"
 	@echo "  cv           - 5-fold cross-validation of the training configs, logged to MLflow"
+	@echo "  tune         - 5-fold CV grid search; saves models/medlabel_v3.joblib as champion"
 	@echo "  index        - Embed the abstracts with Gemini for semantic search"
 	@echo "  eval         - Evaluate Gemini prompts, models, parameters, temperature and retrieval"
 	@echo "  mlflow       - Open the MLflow UI at http://127.0.0.1:5000"
@@ -32,6 +33,9 @@ train:
 
 cv:
 	.venv/bin/python -m src.cross_validate
+
+tune:
+	.venv/bin/python -m src.tune
 
 index:
 	.venv/bin/python -m src.build_index

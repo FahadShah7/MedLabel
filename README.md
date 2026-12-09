@@ -11,8 +11,8 @@ An end-to-end MLOps pipeline for PubMedQA answer classification. Given a biomedi
 ```mermaid
 flowchart LR
     A[PubMedQA<br/>1,000 labeled questions] --> B[prepare_data.py<br/>validate + stratified 80/20 split]
-    B --> C[train.py<br/>11 TF-IDF runs in MLflow]
-    C --> D[(models/medlabel_v2.joblib<br/>+ MLflow Model Registry)]
+    B --> C[train.py + tune.py<br/>11 TF-IDF runs + 5-fold CV<br/>grid search in MLflow]
+    C --> D[(models/medlabel_v3.joblib<br/>+ MLflow Model Registry)]
     B --> L[evaluate_llm.py<br/>Gemini prompt, model, parameter,<br/>temperature, retrieval sweeps in MLflow]
     D --> E[FastAPI service<br/>src/app.py]
     B --> F[BM25 index<br/>built at startup]
@@ -53,6 +53,7 @@ To rebuild everything from scratch:
 ```bash
 make data    # downloads PubMedQA, validates, writes the train/test split
 make train   # trains 11 configurations, logs to MLflow, saves and registers the best model
+make tune    # 5-fold CV grid search on the training split, saves medlabel_v3 as champion
 make index   # embeds the 1,000 abstracts for semantic search (needs GEMINI_API_KEY)
 make eval    # evaluates Gemini variations and retrieval in MLflow (needs GEMINI_API_KEY)
 make mlflow  # opens the MLflow UI at http://127.0.0.1:5000
@@ -93,7 +94,7 @@ Eleven runs. The first five are from Milestone 1; the other six each change one 
 
 ![MLflow runs](docs/mlflow_runs.png)
 
-**Selected model:** `logreg_uni_C1`, saved as `models/medlabel_v2.joblib` and registered in the MLflow Model Registry as `medlabel-classifier` with the alias `champion`. Per-class F1: **yes 0.632, no 0.400, maybe 0.176**. Each run also logs its confusion matrix, classification report, the train/test datasets and the fitted model.
+**Milestone 2 model:** `logreg_uni_C1`, saved as `models/medlabel_v2.joblib` and registered as `medlabel-classifier` version 1. Per-class F1: **yes 0.632, no 0.400, maybe 0.176**. Each run also logs its confusion matrix, classification report, the train/test datasets and the fitted model. It has since been replaced by the cross-validation-tuned model below.
 
 How to read these numbers honestly:
 - Removing class weighting drops macro-F1 from 0.403 to 0.304 while accuracy rises: the model stops predicting "maybe". This is the clearest evidence for using balanced class weights and macro-F1.
@@ -118,7 +119,27 @@ How to read these numbers honestly:
 
 Cross-validation picks the same champion, and every test score falls within about one standard deviation of its CV mean, so the test-set choice did not overfit. The fold-to-fold spread (up to ±0.045) is larger than the gap between the top six runs, which confirms they are statistically tied.
 - Naive Bayes predicts "yes" for nearly everything (accuracy 0.55 equals the share of "yes"), so it is effectively a majority-class baseline.
-- The best run was chosen on the same test set it was scored on, so its score is slightly optimistic.
+
+### Cross-validated hyperparameter tuning (MLflow experiment `medlabel-tuning`)
+
+The 11 runs above change one setting at a time. `src/tune.py` (`make tune`) searches the TF-IDF and logistic regression settings together with `GridSearchCV`: 96 combinations, each scored by 5-fold stratified cross-validation on the 800 training questions only.
+
+| Setting | Values searched | CV winner |
+|---|---|---|
+| `C` (inverse regularisation) | 0.3, 1, 3, 10 | **3** |
+| `ngram_range` | (1,1), (1,2) | (1,1) |
+| `min_df` | 1, 2, 5 | 2 |
+| `max_df` | 0.5, 1.0 | 1.0 |
+| `stop_words` | none, English | none |
+
+The winner is refit on all 800 training questions and scored once on the held-out test set:
+
+| Model | CV macro-F1 (mean ± std) | Test macro-F1 | Accuracy | F1 yes / no / maybe |
+|---|---|---|---|---|
+| `logreg_uni_C1` (v2, Milestone 2) | 0.406 ± 0.045 | 0.403 | 0.515 | 0.632 / 0.400 / 0.176 |
+| **`logreg_cv_tuned` (v3, served)** | **0.420 ± 0.052** | **0.428** | **0.555** | **0.678 / 0.406 / 0.200** |
+
+**Selected model:** `logreg_cv_tuned`, saved as `models/medlabel_v3.joblib` and registered as `medlabel-classifier` version 2 with the alias `champion`. It was chosen by CV score alone, so the test set was not used for selection and its 0.428 is an unbiased estimate. Weaker regularisation (C=3 instead of 1) is the main change. The gain (+0.025) is about half a fold standard deviation, so it is a modest, consistent improvement (every class and accuracy improve) rather than a large jump. The MLflow parent run logs the best parameters and test metrics, a top-15 chart (`cv_top15.png`), the full CV results table and the confusion matrix; each of the 96 candidates is a nested run with its CV mean and standard deviation.
 
 ## LLM evaluation (MLflow experiment `medlabel-llm-eval`)
 
@@ -148,7 +169,7 @@ Baseline: `gemini-3.5-flash-lite`, prompt `criteria`, temperature 0, top_p 0.95,
 | Gemini Decision 1, `expert` prompt | 0.544 | 0.62 | 0.147 | 0.30 |
 | Generative, `expert` prompt | 0.499 | 0.68 | 0.259 | 0.08 |
 | Generative `gemini-3.1-flash-lite`, `criteria` prompt | 0.545 | 0.64 | 0.289 | 0.24 |
-| TF-IDF + logistic regression (gold abstract) | 0.340 | 0.48 | 0.105 | 0.06 |
+| TF-IDF + logistic regression (gold abstract, v3 model) | 0.356 | 0.52 | 0.102 | 0.02 |
 | Gemini Decision 1, retrieved context (k = 5) | 0.252 | 0.32 | 0.218 | 0.20 |
 | Generative, retrieved context | 0.197 | 0.36 | 0.652 | 0.02 |
 | Generative, no context | 0.061 | 0.10 | 0.320 | 1.00 |
@@ -156,7 +177,9 @@ Baseline: `gemini-3.5-flash-lite`, prompt `criteria`, temperature 0, top_p 0.95,
 - **Gemini Decision 1 is the best model**: highest macro-F1 and by far the best calibrated. Its probabilities match how often it is right, while the generative model's self-reported confidence is overconfident (calibration error about 0.2).
 - **Simpler prompts work best for the decision model.** Adding definitions or an expert persona pushes it towards "maybe" and lowers accuracy. For the generative model the `criteria` prompt helps.
 - **Evidence matters more than anything else.** With no abstract the generative model answers "maybe" every time. Retrieved abstracts from other questions mislead both Gemini models, and more passages (k = 1 → 5) helps only slightly.
-- **Both Gemini models beat the classical baseline** by about 0.25 macro-F1 on the same questions.
+- **Both Gemini models beat the classical baseline** by about 0.23–0.26 macro-F1 on the same questions.
+
+The TF-IDF rows in this section use the served, CV-tuned `models/medlabel_v3.joblib` (MLflow parameter `tfidf_model`). They were re-run when v3 replaced v2, which costs no Gemini quota; the earlier v2 runs remain in MLflow for comparison (gold abstract, 50 questions: 0.340; full 200: 0.403).
 - **Rationales are faithful:** LLM-as-a-judge faithfulness is 0.86–0.88 when the model sees an abstract, and 0.41 without one.
 - **The newer `gemini-3.5-flash-lite` beats `gemini-3.1-flash-lite`** (0.587 vs 0.545 macro-F1) and is better calibrated.
 - **Temperature and top_p barely matter for this task.** Each temperature was run twice on the same questions:
@@ -179,7 +202,7 @@ Baseline: `gemini-3.5-flash-lite`, prompt `criteria`, temperature 0, top_p 0.95,
 | Generative `gemini-3.5-flash-lite`, `criteria` | **0.694** | 0.805 | 0.135 |
 | Gemini Decision 1, `plain` prompt | 0.681 | **0.810** | **0.029** |
 | Gemini Decision 1, `criteria` prompt | 0.672 | 0.755 | 0.064 |
-| TF-IDF + logistic regression | 0.403 | 0.515 | 0.087 |
+| TF-IDF + logistic regression (v3 model) | 0.428 | 0.555 | 0.054 |
 
 On the full test set the generative model edges Decision 1 on macro-F1, but Decision 1 remains far better calibrated. Both still beat TF-IDF by a wide margin. Judge faithfulness stays about 0.87.
 
@@ -205,11 +228,11 @@ Each PubMedQA question comes with the abstract that answers it, so retrieval qua
 
 | Model | BM25 | Semantic | Hybrid |
 |---|---|---|---|
-| TF-IDF + logistic regression | 0.300 | 0.274 | 0.293 |
+| TF-IDF + logistic regression (v3 model) | 0.309 | 0.262 | 0.283 |
 | Gemini Decision 1 | 0.238 | 0.206 | 0.245 |
 | Generative Gemini | 0.197 | 0.164 | 0.164 |
 
-(macro-F1; with the question's own abstract the same models score 0.340, 0.582 and 0.587.)
+(macro-F1; with the question's own abstract the same models score 0.356, 0.582 and 0.587.)
 
 - **Semantic search finds the right abstract almost every time** (99.5% first place against 95% for BM25), so it is the better choice when the answering paper is in the corpus. Hybrid sits between the two here because BM25 pulls it down.
 - **Other papers do not answer the question, whichever method finds them.** With the question's own abstract removed, every model drops to 0.16–0.30 macro-F1. Semantic search finds papers on the same topic, but a related study's conclusion is not this study's answer, so the label stays close to chance. The value of retrieval in this project is finding *the* study, which semantic search does best.
@@ -224,8 +247,7 @@ Each PubMedQA question comes with the abstract that answers it, so retrieval qua
 | `/answer` | POST | Generative Gemini: label, confidence and a one-sentence rationale, plus the passages used. Optional `model` and `temperature` (0 to 2) |
 | `/explain` | POST | Top supporting PubMed passages, by BM25, semantic or hybrid search |
 | `/health` | GET | Service status, model version, corpus size, whether Gemini and the semantic index are available |
-| `/stats` | GET | Request count, error count, average latency, per-endpoint latency, predicted label counts, drift status, LLM-judge answer quality |
-| `/drift` | GET | Input drift of recent questions against the training questions, with a status of `ok`, `warning` or `drift` |
+| `/stats` | GET | Request count, error count, average latency, per-endpoint latency, predicted label counts, LLM-judge answer quality |
 | `/metrics` | GET | Request count and average latency (kept from Milestone 1) |
 
 All `POST` endpoints take a `question` (5 to 1,000 characters) and an optional `context`. When no context is sent, the service retrieves passages and uses them; `context_source` says whether the context was `provided` or `retrieved`. Two optional fields control retrieval: `retrieval` (`bm25` by default, `semantic` or `hybrid`) and `k` (passages, 1 to 10, default 3). Invalid input returns HTTP 422.
@@ -256,8 +278,6 @@ curl -X POST $URL/decide -H "Content-Type: application/json" \
   -d '{"question": "Do statins prevent heart attacks?", "retrieval": "semantic"}'
 
 curl $URL/stats
-
-curl $URL/drift
 ```
 
 ## Monitoring
@@ -267,19 +287,9 @@ curl $URL/drift
 - Every response carries an `X-Response-Time-Ms` header.
 - The Docker `HEALTHCHECK` and Render's health check both call `/health`.
 
-**Input drift (`GET /drift`).** `src/monitoring.py` compares the last 500 questions with the 800 training questions on three signals, once at least 30 questions have arrived:
-
-| Check | How | Warning / drift at |
-|---|---|---|
-| Question length | Population stability index (PSI) over the training length quintiles | 0.1 / 0.25 |
-| Out-of-vocabulary rate | Share of question words the TF-IDF model has never seen, against the training rate (0.11) | +0.075 / +0.15 |
-| Predicted label mix | PSI of the TF-IDF model's recent `/predict` labels against its labels on the training data | 0.1 / 0.25 |
-
-The status is the worst of the three. When it turns to `drift`, the service logs a `drift_alert` JSON line, visible in the Render Logs tab. Tested on 60 held-out PubMedQA questions, all three checks are `ok` (out-of-vocabulary rate 0.14, label PSI 0.001). On 60 off-topic questions (laptops, stocks, routers) all three report `drift` (out-of-vocabulary rate 0.50, label PSI 0.40), which is the signal that the model is being used outside the data it was trained on.
-
 **Answer quality (LLM-as-a-judge in production).** A random 20% of `/answer` responses (`JUDGE_SAMPLE_RATE`) are graded after the response is sent, by Gemini Decision 1 using the same faithfulness rubric as the offline evaluation. `/stats` shows the number judged and the mean faithfulness under `answer_quality`; below 0.6 over at least 5 graded answers it sets `alert: true` and logs a `quality_alert` line. Offline, faithful answers score 0.86–0.89.
 
-Counters and monitoring windows are in memory and reset when the service restarts.
+Counters and the quality window are in memory and reset when the service restarts.
 
 ## CI/CD and deployment
 
@@ -295,7 +305,7 @@ Deployment is on [Render](https://render.com): a Docker web service on the free 
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `MODEL_PATH` | `models/medlabel_v2.joblib` | Model file loaded at startup (`models/medlabel_v1.joblib` is kept for rollback) |
+| `MODEL_PATH` | `models/medlabel_v3.joblib` | Model file loaded at startup (`models/medlabel_v2.joblib` and `v1` are kept for rollback) |
 | `DATA_DIR` | `data` | Folder with the abstracts used for retrieval |
 | `GEMINI_API_KEY` | not set | Enables `/decide`, `/answer` and semantic or hybrid search |
 | `JUDGE_SAMPLE_RATE` | `0.2` | Share of `/answer` responses graded by the LLM judge (0 turns it off) |
@@ -310,9 +320,9 @@ Deployment is on [Render](https://render.com): a Docker web service on the free 
 
 - **What:** a systematic comparison of three ways to answer the same yes/no/maybe question: TF-IDF with logistic regression, Gemini Decision 1 (a scoring model with calibrated probabilities), and generative Gemini (label plus a written rationale). Every variation is an MLflow run.
 - **Why it suits this project:** the task is a closed three-way decision, which is exactly what Gemini Decision 1 is built for, while generative models add an explanation that a clinician-facing tool would need. The course asks LLM projects to test prompts, models, parameters and temperature; our sweeps cover all four, plus the effect of the evidence itself (no abstract vs retrieved vs gold).
-- **What is built and compared:** 11 classical training runs with model registry, 38+ LLM inference runs (including a `fewshot` prompt variant), BM25 vs semantic vs hybrid retrieval (recall@k and MRR), input drift monitoring, and sampled LLM-as-a-judge quality monitoring in production. The LLM runs compare accuracy (macro-F1), calibration error, label stability across repeats, latency, token cost and rationale faithfulness judged by an LLM.
-- **How it is demonstrated:** the MLflow UI (run comparison charts, per-run confusion matrices, prediction tables, traces); live `/predict`, `/decide` and `/answer` answering the same question side by side; `/drift` and `/stats` for production monitoring; and `needs_review` when confidence falls below 0.55.
-- **Completed beyond the Milestone 2 baseline:** few-shot prompting, confidence-based human-review routing, semantic/hybrid retrieval, drift detection (PSI and out-of-vocabulary rate), background faithfulness judging of `/answer` rationales, and a full 200-question confirmation run in experiment `medlabel-llm-eval-full`.
+- **What is built and compared:** 11 classical training runs with model registry, 5-fold cross-validation of those runs and a 96-candidate cross-validated grid search that produced the served model, 38+ LLM inference runs (including a `fewshot` prompt variant), BM25 vs semantic vs hybrid retrieval (recall@k and MRR), and sampled LLM-as-a-judge quality monitoring in production. The LLM runs compare accuracy (macro-F1), calibration error, label stability across repeats, latency, token cost and rationale faithfulness judged by an LLM.
+- **How it is demonstrated:** the MLflow UI (run comparison charts, per-run confusion matrices, prediction tables, traces); live `/predict`, `/decide` and `/answer` answering the same question side by side; `/stats` for production monitoring; and `needs_review` when confidence falls below 0.55.
+- **Completed beyond the Milestone 2 baseline:** few-shot prompting, confidence-based human-review routing, semantic/hybrid retrieval, cross-validated hyperparameter tuning (test macro-F1 0.403 to 0.428), background faithfulness judging of `/answer` rationales, and a full 200-question confirmation run in experiment `medlabel-llm-eval-full`.
 
 ## Tests
 
@@ -320,28 +330,30 @@ Deployment is on [Render](https://render.com): a Docker web service on the free 
 - **Data** (`tests/test_prepare_data.py`): validation rules, duplicate `pubid`s, stratified and reproducible split, profiling.
 - **API** (`tests/test_api.py`): model loading, `/predict`, `/explain`, input validation (422), `/health`, `/metrics` and `/stats` counting requests and errors, the web console at `/`, `needs_review`.
 - **Gemini** (`tests/test_gemini.py`): `/decide` and `/answer` with a fake Gemini client, temperature and model validation, invalid model output (502), missing key (503), prompt variants including few-shot, and the judge; semantic and hybrid search with fake embeddings, including rank fusion, excluding a question's own abstract, and 503 without a key or index.
-- **Monitoring** (`tests/test_monitoring.py`): PSI drift signals, out-of-vocabulary rise, `/drift` and quality fields on `/stats`.
+- **Monitoring** (`tests/test_monitoring.py`): the quality alert threshold and background judging of `/answer` reported under `answer_quality` on `/stats`.
 
 ## Project structure
 
 - `src/prepare_data.py`: download, validate and split the data
 - `src/train.py`: train, evaluate, track in MLflow, save and register the best model
+- `src/cross_validate.py`: 5-fold cross-validation of the 11 training configs
+- `src/tune.py`: 5-fold cross-validated grid search; saves and registers the served `v3` model
 - `src/llm.py`: Gemini Decision 1 and generative Gemini clients, prompts and the judge
 - `src/evaluate_llm.py`: Gemini evaluation sweeps and retrieval quality logged to MLflow
 - `src/retrieval.py`: BM25, semantic and hybrid search
 - `src/build_index.py`: embeds the abstracts into `models/corpus_embeddings.npz`
 - `src/app.py`: FastAPI service
-- `src/monitoring.py`: input drift and answer-quality monitors
+- `src/monitoring.py`: answer-quality monitor (sampled LLM-judge scores)
 - `tests/`: pytest suite
 - `docs/MLOps_Final.pptx`: final presentation deck
-- `models/`: versioned model artifacts (`v1`, `v2`) and their metrics
+- `models/`: versioned model artifacts (`v1`, `v2`, `v3`) and their metrics
 - `data/sample.csv`: small committed sample of the dataset
 - `Dockerfile`, `.github/workflows/ci.yml`, `render.yaml`, `RUNBOOK.md`: container, CI, deployment and operations
 - `docs/`: figures used in this README
 
 ## Limitations
 
-- Modest classical accuracy: macro-F1 is 0.40, and the "maybe" class is hard to learn.
+- Modest classical accuracy: macro-F1 is 0.43 after tuning, and the "maybe" class is hard to learn.
 - The LLM sweeps use a 50-question sample by default to stay within API quotas, so small differences between runs are not significant.
 - The retrieval pool is the same dataset the model was trained on, so a question taken from PubMedQA retrieves its own abstract in the API. The LLM evaluation excludes the question's own abstract in the `retrieved` setting to avoid this.
 - Generative confidence is self-reported by the model and is not calibrated; Gemini Decision 1's probabilities are calibrated by design.

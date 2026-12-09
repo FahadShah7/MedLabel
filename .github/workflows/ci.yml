@@ -63,7 +63,6 @@ jobs:
           curl -fsS -X POST localhost:8000/predict -H "Content-Type: application/json" \
             -d '{"question": "Does aspirin reduce the risk of heart attack?"}'
           curl -fsS localhost:8000/stats
-          curl -fsS localhost:8000/drift
 
       - name: Push image to GitHub Container Registry
         if: github.event_name == 'push'
