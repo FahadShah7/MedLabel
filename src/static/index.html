@@ -534,13 +534,9 @@
           API docs
           <span class="nav-tag">Swagger</span>
         </a>
-        <a class="nav-item" href="/stats" target="_blank" rel="noopener" title="Request counts, latency, label mix, drift and answer quality">
+        <a class="nav-item" href="/stats" target="_blank" rel="noopener" title="Request counts, latency, label mix and answer quality">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 15l4-5 3 3 4-6"/></svg>
           Live stats
-        </a>
-        <a class="nav-item" href="/drift" target="_blank" rel="noopener" title="Input drift of recent questions against training">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2-5 3 10 2.5-5H21"/></svg>
-          Drift report
         </a>
       </nav>
 
@@ -590,10 +586,6 @@
         <div class="tb-sub">3-class evidence classification · yes / no / maybe</div>
       </div>
       <div class="monitor" id="monitor">
-        <div class="pill" title="Input drift of recent questions against training (from /stats)">
-          <span class="dot" id="mDriftDot" aria-hidden="true"></span>
-          <span class="pill-k">Drift</span><b id="mDrift">—</b>
-        </div>
         <div class="pill" title="Total HTTP requests served since startup (from /stats)">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 15l4-5 3 3 4-6"/></svg>
           <span class="pill-k">Requests</span><b id="mReq">—</b>
@@ -656,7 +648,7 @@
           <span class="kbd-hint"><kbd>Enter</kbd> send · <kbd>Shift</kbd>+<kbd>Enter</kbd> newline</span>
         </div>
       </form>
-      <p class="disclaimer">Decision-support demo on PubMedQA. Macro-F1 is 0.40 for TF-IDF and 0.68 for Gemini Decision 1 — not a clinical tool and not medical advice.</p>
+      <p class="disclaimer">Decision-support demo on PubMedQA. Macro-F1 is 0.43 for TF-IDF and 0.68 for Gemini Decision 1 — not a clinical tool and not medical advice.</p>
     </footer>
   </main>
 </div>
@@ -816,7 +808,7 @@
 
     var n = el("div", "notice");
     n.innerHTML = ICONS.alert +
-      "<p><b>Read the numbers honestly.</b> On 200 held-out questions the TF-IDF classifier scores macro-F1 0.40, Gemini Decision 1 0.68 and the generative model 0.69. Retrieval runs over the same PubMedQA corpus, so a question taken from the dataset finds its own abstract; without that abstract every model drops to 0.16–0.30. This is a pipeline demo, not a clinical tool.</p>";
+      "<p><b>Read the numbers honestly.</b> On 200 held-out questions the TF-IDF classifier scores macro-F1 0.43, Gemini Decision 1 0.68 and the generative model 0.69. Retrieval runs over the same PubMedQA corpus, so a question taken from the dataset finds its own abstract; without that abstract every model drops to 0.16–0.30. This is a pipeline demo, not a clinical tool.</p>";
     w.appendChild(n);
 
     return w;
@@ -1113,15 +1105,10 @@
       .then(function (m) {
         $("mReq").textContent = String(m.request_count);
         $("mLat").textContent = Number(m.avg_latency_ms).toFixed(1) + " ms";
-        var d = m.drift_status || "—";
-        $("mDrift").textContent = d === "insufficient_data" ? "warming up" : d;
-        $("mDriftDot").className = "dot " + (d === "ok" ? "up" : (d === "drift" ? "down" : ""));
       })
       .catch(function () {
         $("mReq").textContent = "—";
         $("mLat").textContent = "—";
-        $("mDrift").textContent = "—";
-        $("mDriftDot").className = "dot";
       })
       .then(function () { btn.classList.remove("spin"); });
   }

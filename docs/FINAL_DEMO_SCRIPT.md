@@ -13,7 +13,7 @@ Walk data → train → LLM eval → embeddings → FastAPI → Docker → CI �
 ## 2:30–4:00 — MLflow classical + focus (slides 4–5)
 
 Show the MLflow UI:
-- classical champion ≈ 0.40 macro-F1
+- classical: 11 runs, then a 5-fold CV grid search (`medlabel-tuning`) lifts the champion from 0.403 to 0.428 macro-F1 (C=3, picked by CV only)
 - Gemini Decision 1 plain prompt ≈ 0.613, best calibration (0.043)
 - generative model explains answers; LLM judge ≈ 0.87 faithfulness
 
@@ -30,13 +30,13 @@ Point to green Actions on the latest tag, GHCR image tags, Render live URL, RUNB
 1. `/health`
 2. `/predict` and `/explain` with `"retrieval":"semantic"`
 3. `/decide` then `/answer` on the same question
-4. `/stats` and `/drift`
+4. `/stats` (request count, latency, `answer_quality`)
 5. Note `needs_review` if confidence is low
 
 ## 8:00–9:30 — Monitoring + trade-off (slides 8–9)
 
-Explain `/stats`, drift PSI, sampled judge, and why Decision 1 was chosen over generative as the primary answerer.
+Explain `/stats`, the sampled LLM judge, and why Decision 1 was chosen over generative as the primary answerer.
 
 ## 9:30–11:00 — Focus beyond baseline + Q&A buffer
 
-Few-shot prompt, confidence routing, semantic/hybrid search, production drift and quality monitoring. Leave 1–2 minutes for questions.
+Few-shot prompt, confidence routing, semantic/hybrid search, cross-validated tuning of the classical model, production answer-quality monitoring. Leave 1–2 minutes for questions.

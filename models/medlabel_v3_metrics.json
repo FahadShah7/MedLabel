@@ -1,0 +1,19 @@
+{
+  "cv_macro_f1_mean": 0.4200001605882607,
+  "cv_macro_f1_std": 0.05216176509464956,
+  "macro_f1": 0.427978650137741,
+  "accuracy": 0.555,
+  "f1_yes": 0.6776859504132231,
+  "f1_no": 0.40625,
+  "f1_maybe": 0.2,
+  "config": "logreg_cv_tuned",
+  "best_params": {
+    "C": "3.0",
+    "max_df": "1.0",
+    "min_df": "2",
+    "ngram_range": "(1, 1)",
+    "stop_words": "None"
+  },
+  "run_id": "3aec41ac85ec47b6b9a152dc54791d56",
+  "registered_version": 2
+}
